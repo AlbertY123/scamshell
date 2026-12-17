@@ -1,10 +1,30 @@
-# ScamShell OpenShell sandbox policy (DRAFT, not yet tested).
+# ScamShell OpenShell sandbox policy, v1.
 # Schema: NVIDIA OpenShell policy v1. Anything not allowed here is denied.
+#
+# What this allows, in plain words:
+#   - python3 (the scam checker) may look up domain age (RDAP), Google Safe Browsing
+#     and URLhaus. Nothing else on the internet, and no other program.
+#   - The inbox agent may read Gmail and add labels. Sending, drafting, trashing,
+#     deleting and settings changes are explicitly denied, so even a fully
+#     prompt-injected agent cannot send or delete your mail.
+#   - The agent can never visit a link from a message: there's no rule for it.
+#
+# Install: copy this file OUTSIDE your agent workspaces, owned by you and not
+# writable by others (OpenClaw refuses it otherwise), e.g.
+#   install -m 0644 openshell/policy.yaml ~/.config/scamshell/openshell-policy.yaml
+# then point plugins.entries.openshell.config.policy at that absolute path and run
+#   openclaw sandbox recreate
+# Verify with: openshell sandbox get <name> --policy-only
+# Watch denials live with: openshell logs <name> --source sandbox
+#
+# One policy covers both agents (OpenClaw uses one OpenShell workspace per plugin).
+# Only the inbox agent holds Gmail credentials, so the chat agent can reach the
+# Gmail host but has nothing to sign in with.
 version: 1
 
 filesystem_policy:
   include_workdir: true
-  read_only: [/usr, /lib, /etc]
+  read_only: [/usr, /lib, /lib64, /bin, /etc, /agent]
   read_write: [/sandbox, /tmp]
 
 landlock:
@@ -17,8 +37,16 @@ process:
 network_policies:
   domain_age:
     name: domain-age-rdap
+    # rdap.org redirects each lookup to the registry for that ending (.com goes to
+    # Verisign). Add registries your users see often; denied redirects show up in
+    # `openshell logs` and the checker simply reports the age as unavailable.
     endpoints:
       - host: rdap.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: read-only
+      - host: rdap.verisign.com
         port: 443
         protocol: rest
         enforcement: enforce

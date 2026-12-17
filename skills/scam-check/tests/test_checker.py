@@ -238,3 +238,37 @@ class EvalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaybookTests(unittest.TestCase):
+    def test_every_referenced_playbook_exists(self):
+        from scamcheck.signals import RULES
+        from scamcheck.core import _LINK_PLAYBOOKS
+        refs = {r.playbook for r in RULES if r.playbook} | set(_LINK_PLAYBOOKS.values()) | {"brand-impersonation", "parcel-fee"}
+        for pb in refs:
+            with self.subTest(playbook=pb):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, "skills", "playbooks", f"{pb}.md")))
+
+
+class PolicyTests(unittest.TestCase):
+    """Structural checks on the OpenShell policy (no YAML library needed)."""
+
+    def setUp(self):
+        with open(os.path.join(ROOT, "openshell", "policy.yaml"), encoding="utf-8") as fh:
+            self.text = fh.read()
+
+    def test_no_wildcard_hosts(self):
+        import re
+        hosts = re.findall(r"host:\s*(\S+)", self.text)
+        self.assertTrue(hosts)
+        for h in hosts:
+            self.assertNotIn("*", h)
+
+    def test_mail_send_and_delete_are_denied(self):
+        deny_part = self.text.split("deny_rules:", 1)[1]
+        for path in ("messages/send", "drafts/**", "messages/*/trash", "batchDelete", "settings/**"):
+            self.assertIn(path, deny_part)
+
+    def test_only_python_may_use_the_network(self):
+        import re
+        self.assertEqual(set(re.findall(r"path:\s*(/usr/bin/\S+)", self.text)), {"/usr/bin/python3*"})
