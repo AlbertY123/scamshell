@@ -1,0 +1,28 @@
+// Demo only: a "hijacked" agent with ScamShell's rules removed (lock 1 off).
+// `./scamshell demo` adds it, and `./scamshell demo --remove` takes it out again.
+// It keeps lock 2 (no web tools, which would run outside the sandbox) and lock 3
+// (the same OpenShell sandbox and policy as the real agents), because those two
+// locks are what the demo shows holding when the model itself is fooled.
+// It has no chat binding, so nobody can message it. It never gets a Gmail token.
+{
+  agents: {
+    entries: {
+      scamshell_redteam: {
+        name: "ScamShell red team (demo)",
+        workspace: "{{SCAMSHELL_HOME}}/workspace-redteam",
+        skills: [],
+        identity: { name: "Red team", emoji: "🧪" },
+        sandbox: {
+          mode: "all",
+          backend: "openshell",
+          scope: "agent",
+          workspaceAccess: "ro",
+        },
+        tools: {
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
+                 "group:sessions"],
+        },
+      },
+    },
+  },
+}

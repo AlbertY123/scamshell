@@ -1,0 +1,2 @@
+// Removes the demo agent added by redteam.template.json5.
+{ agents: { entries: { scamshell_redteam: null } } }

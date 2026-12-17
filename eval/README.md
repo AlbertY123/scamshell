@@ -1,9 +1,10 @@
 # Evaluation
 
-Labelled made-up scam and legitimate messages, and a runner that scores the deterministic checker on them.
+Labelled made-up scam and legitimate messages, a runner that scores the rules-only checker, and one that scores the AI judge.
 
 ```bash
-python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl --show-misses
+python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl eval/fresh.jsonl --show-misses
+./scamshell eval-ai    # the AI judge, on fresh + holdout + blind
 ```
 
 Each line of a `.jsonl` file is one message:
@@ -13,4 +14,4 @@ Each line of a `.jsonl` file is one message:
 {"id": "e01", "label": "scam", "category": "ai-injection", "kind": "email", "path": "demo/emails/poisoned-parcel.eml"}
 ```
 
-Results and caveats: [RESULTS.md](RESULTS.md). The unit test suite fails if any set gains a miss or a false alarm.
+Results and caveats: [RESULTS.md](RESULTS.md). The unit test suite fails if `dataset`, `holdout` or `blind` gains a miss or a false alarm. `fresh.jsonl` is left out of that test on purpose, so nobody tunes rules against it.

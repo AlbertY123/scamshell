@@ -266,6 +266,21 @@ def _negated(flat: str, start: int) -> bool:
     return bool(_NEG_SENTENCE.search(sentence))
 
 
+_DESCRIBES_SCAM = re.compile(r"(?i)\b(scam|scams|scammer|scammers|pretending to be)\b")
+
+
+def _describes_scam(flat: str, start: int, end: int) -> bool:
+    """True when the match sits in a sentence that warns about scams rather than asks.
+
+    A hard flag can't be overruled by the AI, so it must only fire when the message itself
+    asks for the dangerous thing. "Scammers ask you to move money to a 'safe account'" is a
+    warning. Real scam messages don't call themselves scams.
+    """
+    before = re.split(r"[.!?\n]", flat[max(0, start - 200):start])[-1]
+    after = re.split(r"[.!?\n]", flat[end:end + 120])[0]
+    return bool(_DESCRIBES_SCAM.search(before + " " + after))
+
+
 def scan(text: str) -> list[dict]:
     """Return a list of matched rules with the matching snippet as evidence."""
     hits: list[dict] = []
@@ -284,13 +299,18 @@ def scan(text: str) -> list[dict]:
                 snippet = m.group(0)
                 if len(snippet) > 120:
                     snippet = snippet[:117] + "..."
+                hard, severity = rule.hard, rule.severity
+                if hard and _describes_scam(flat, m.start(), m.end()):
+                    # Keep it as evidence for the AI, but don't let it force a red verdict.
+                    hard, severity = False, "medium"
                 hits.append({
                     "id": rule.id,
-                    "severity": rule.severity,
+                    "severity": severity,
                     "detail": rule.detail,
                     "evidence": snippet,
                     "playbook": rule.playbook,
-                    "hard": rule.hard,
+                    "hard": hard,
+                    **({"warning_context": True} if hard != rule.hard else {}),
                 })
                 break
     return hits

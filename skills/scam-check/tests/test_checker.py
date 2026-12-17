@@ -276,3 +276,17 @@ class PolicyTests(unittest.TestCase):
     def test_only_python_may_use_the_network(self):
         import re
         self.assertEqual(set(re.findall(r"path:\s*(/usr/bin/\S+)", self.text)), {"/usr/bin/python3*"})
+
+
+class FloorPrecisionTests(unittest.TestCase):
+    """The hard floor can't be overruled by the AI, so it must not fire on scam warnings."""
+
+    def test_bank_warning_about_safe_accounts_does_not_force_red(self):
+        rep = check_text("CommBank: Scammers are pretending to be from banks and asking customers to "
+                         "move money to a 'safe account'. We will never ask you to do this.")
+        self.assertEqual(rep["verdict_floor"], "none")
+        self.assertIn("move_money_safe_account", [s["id"] for s in rep["signals"]])
+
+    def test_real_safe_account_request_still_forces_red(self):
+        rep = check_text("Because fraudsters accessed your account, move your money to a safe account today.")
+        self.assertEqual(rep["verdict_floor"], "red")
