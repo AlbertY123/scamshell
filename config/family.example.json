@@ -1,0 +1,7 @@
+{
+  "channel": "telegram",
+  "members": [
+    {"name": "Alex", "id": "111111111", "role": "guardian"},
+    {"name": "Mum", "id": "222222222", "role": "protected", "share_alerts": true}
+  ]
+}

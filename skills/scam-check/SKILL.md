@@ -92,7 +92,7 @@ The link goes to auspost-redeliver.top, not auspost.com.au, and asks for a $1.99
 When they answer the ❓ question:
 
 - **"No":** tell them they did the right thing and that nothing else is needed. Offer to check the next one.
-- **"Yes":** read `skills/playbooks/<playbook>.md` and give the steps from its "If you already acted" section, most urgent first, as a short numbered list. Money or card details: call the bank first (`advice.bank`). A password: change it and turn on two-step login. A code: contact that service now. Remote access: disconnect from the internet and get the device checked.
+- **"Yes":** read `{baseDir}/../playbooks/<playbook>.md` and give the steps from its "If you already acted" section, most urgent first, as a short numbered list. Money or card details: call the bank first (`advice.bank`). A password: change it and turn on two-step login. A code: contact that service now. Remote access: disconnect from the internet and get the device checked.
 
 ## 6. Remember and tell family
 

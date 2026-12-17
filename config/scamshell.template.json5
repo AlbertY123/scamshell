@@ -1,0 +1,76 @@
+// ScamShell's OpenClaw settings. `./scamshell setup` fills in the {{...}} values and merges
+// this into your OpenClaw config with `openclaw config patch`, so your other settings stay.
+// The filled-in copy lives in ~/.scamshell/openclaw-patch.json5 and is never committed.
+{
+  agents: {
+    entries: {
+      // The agent people chat with. It judges messages, follows up, and tells family.
+      scamshell: {
+        name: "ScamShell",
+        workspace: "{{SCAMSHELL_HOME}}/workspace",
+        skills: ["scam-check", "digest"],
+        identity: { name: "ScamShell", emoji: "🛡️" },
+        sandbox: {
+          mode: "all",
+          backend: "openshell",
+          scope: "agent",            // one sandbox per agent, so sender memory persists
+          workspaceAccess: "ro",     // the agent can read its rules but never rewrite them
+          // sandbox.docker.env is the one docker.* setting OpenShell honours.
+          docker: { env: {{CHAT_ENV}} },
+        },
+        tools: {
+          // Lock 2: OpenClaw tool policy. No web, no browser, no scheduling, no devices,
+          // no GitHub, and no editing files outside the sandbox scratch area.
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "edit", "apply_patch"],
+        },
+      },
+      // The background agent that checks new Gmail and labels it. It has no message tool:
+      // its reply reaches you only through the scheduled job's delivery.
+      inbox_guard: {
+        name: "Inbox Guard",
+        workspace: "{{SCAMSHELL_HOME}}/workspace-inbox",
+        skills: ["scam-check", "inbox-sweep"],
+        identity: { name: "Inbox Guard", emoji: "📬" },
+        sandbox: {
+          mode: "all",
+          backend: "openshell",
+          scope: "agent",
+          workspaceAccess: "ro",
+          docker: { env: {{INBOX_ENV}} },
+        },
+        tools: {
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
+                 "group:sessions", "edit", "apply_patch"],
+        },
+      },
+    },
+  },
+
+  channels: {
+    telegram: {
+      enabled: true,
+      // New people DM the bot and you approve them with `./scamshell family add`.
+      dmPolicy: "pairing",
+    },
+  },
+
+  bindings: [
+    { agentId: "scamshell", match: { channel: "telegram", accountId: "*" } },
+  ],
+
+  plugins: {
+    entries: {
+      // Lock 3: every tool call runs in an OpenShell sandbox whose policy blocks all network
+      // access except three reputation services and Gmail read/label.
+      openshell: {
+        enabled: true,
+        config: {
+          from: "openclaw",
+          mode: "remote",
+          // Outside the agent workspaces, owned by you, not writable by others.
+          policy: "{{POLICY_PATH}}",
+        },
+      },
+    },
+  },
+}

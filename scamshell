@@ -1,0 +1,414 @@
+#!/usr/bin/env bash
+# ScamShell command line: setup wizard, health check, quick tries and demos.
+#
+#   ./scamshell try "Your parcel is on hold, pay $1.99 at ..."   check a message right now
+#   ./scamshell setup      guided setup: OpenClaw, OpenShell, Telegram, Gmail, schedules
+#   ./scamshell doctor     say exactly what's working and what isn't
+#   ./scamshell gmail      connect Gmail to Inbox Guard (read and label only)
+#   ./scamshell family     add or list family members who can use your ScamShell
+#   ./scamshell demo       the security demo: try to break out, watch OpenShell block it
+#   ./scamshell test       run the tests and the labelled message sets
+#   ./scamshell eval-ai    score the real AI agent on messages it has never seen
+#   ./scamshell update     copy the latest rules and skills into your agents
+#
+# Works with bash 3.2+ (macOS) and Linux. Nothing here sends your data anywhere except
+# to OpenClaw, Telegram and Google, and only when you set those up.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SS_HOME="${SCAMSHELL_HOME:-$HOME/.scamshell}"
+CFG_DIR="$HOME/.config/scamshell"
+POLICY_DST="$CFG_DIR/openshell-policy.yaml"
+TOKEN_FILE="$CFG_DIR/gmail-token.json"
+SETTINGS="$SS_HOME/settings.env"
+PY="${PYTHON:-python3}"
+
+# ---------------------------------------------------------------- output helpers
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  B=$'\033[1m'; D=$'\033[2m'; R=$'\033[31m'; G=$'\033[32m'; Y=$'\033[33m'; C=$'\033[36m'; N=$'\033[0m'
+else
+  B=""; D=""; R=""; G=""; Y=""; C=""; N=""
+fi
+say()   { printf '%s\n' "$*"; }
+step()  { printf '\n%s%s%s\n' "$B$C" "$*" "$N"; }
+ok()    { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+warn()  { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
+bad()   { printf '  %s✗%s %s\n' "$R" "$N" "$*"; }
+hint()  { printf '    %s%s%s\n' "$D" "$*" "$N"; }
+die()   { bad "$*"; exit 1; }
+have()  { command -v "$1" >/dev/null 2>&1; }
+
+ask() {  # ask "Question" default -> echoes answer
+  local q="$1" def="${2:-}" ans
+  if [ -n "$def" ]; then printf '  %s %s[%s]%s ' "$q" "$D" "$def" "$N" >&2; else printf '  %s ' "$q" >&2; fi
+  IFS= read -r ans </dev/tty || ans=""
+  printf '%s' "${ans:-$def}"
+}
+ask_secret() {
+  local q="$1" ans
+  printf '  %s ' "$q" >&2
+  IFS= read -rs ans </dev/tty || ans=""
+  printf '\n' >&2
+  printf '%s' "$ans"
+}
+yes_no() {  # yes_no "Question" Y|N
+  local a; a="$(ask "$1 (y/n)" "${2:-Y}")"
+  case "$a" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+banner() {
+  say ""
+  say "${B}🛡️  ScamShell${N}  ${D}scam protection that runs on your own OpenClaw${N}"
+  say "${D}────────────────────────────────────────────────────────${N}"
+}
+
+load_settings() { [ -f "$SETTINGS" ] && . "$SETTINGS" || true; }
+save_setting() {  # save_setting KEY value
+  mkdir -p "$SS_HOME"; touch "$SETTINGS"; chmod 600 "$SETTINGS"
+  grep -v "^$1=" "$SETTINGS" > "$SETTINGS.tmp" 2>/dev/null || true
+  printf '%s=%q\n' "$1" "$2" >> "$SETTINGS.tmp"
+  mv "$SETTINGS.tmp" "$SETTINGS"
+}
+
+# ---------------------------------------------------------------- try
+cmd_try() {
+  have "$PY" || die "Python 3 is needed. Install it from python.org."
+  if [ "${1:-}" = "--eml" ]; then
+    "$PY" "$REPO/scripts/pretty.py" --eml "${2:?give an .eml file}"
+  elif [ $# -gt 0 ]; then
+    "$PY" "$REPO/scripts/pretty.py" --text "$*"
+  else
+    say "Paste the message, then press Enter and Ctrl-D:"
+    local text; text="$(cat)"
+    "$PY" "$REPO/scripts/pretty.py" --text "$text"
+  fi
+}
+
+# ---------------------------------------------------------------- shared install steps
+install_workspaces() {
+  # Copy the agent rules and skills out of the repo, so personal files never live in it.
+  local ws="$SS_HOME/workspace" wi="$SS_HOME/workspace-inbox"
+  mkdir -p "$ws/skills" "$wi/skills"
+  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/workspace/$f" "$ws/$f"; done
+  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/workspace-inbox/$f" "$wi/$f"; done
+  rm -rf "$ws/skills/scam-check" "$ws/skills/digest" "$ws/skills/playbooks" \
+         "$wi/skills/scam-check" "$wi/skills/inbox-sweep"
+  for s in scam-check digest playbooks; do cp -R "$REPO/skills/$s" "$ws/skills/$s"; done
+  for s in scam-check inbox-sweep; do cp -R "$REPO/skills/$s" "$wi/skills/$s"; done
+  find "$SS_HOME" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+  find "$SS_HOME" -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
+  [ -f "$ws/family.json" ] || printf '{"channel": "telegram", "members": []}\n' > "$ws/family.json"
+  chmod 644 "$ws/family.json"
+  mkdir -p "$CFG_DIR"; chmod 700 "$CFG_DIR"
+  # The policy must sit outside the agent workspaces, owned by you, not writable by others.
+  install -m 0644 "$REPO/openshell/policy.yaml" "$POLICY_DST"
+}
+
+json_env() {  # json_env KEY=VALUE ... -> {"KEY": "VALUE", ...}
+  "$PY" - "$@" <<'PY'
+import json, sys
+print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a and a.split("=", 1)[1])))
+PY
+}
+
+render_patch() {
+  load_settings
+  local country="${SCAMSHELL_COUNTRY:-AU}" chat_env inbox_env gmail_json=""
+  [ -f "$TOKEN_FILE" ] && gmail_json="$(cat "$TOKEN_FILE")"
+  chat_env="$(json_env "SCAMSHELL_COUNTRY=$country" \
+    "GOOGLE_SAFE_BROWSING_API_KEY=${GOOGLE_SAFE_BROWSING_API_KEY:-}" "URLHAUS_AUTH_KEY=${URLHAUS_AUTH_KEY:-}")"
+  inbox_env="$(json_env "SCAMSHELL_COUNTRY=$country" \
+    "GOOGLE_SAFE_BROWSING_API_KEY=${GOOGLE_SAFE_BROWSING_API_KEY:-}" "URLHAUS_AUTH_KEY=${URLHAUS_AUTH_KEY:-}" \
+    "SCAMSHELL_GMAIL_TOKEN_JSON=$gmail_json")"
+  "$PY" - "$REPO/config/scamshell.template.json5" "$SS_HOME/openclaw-patch.json5" \
+        "$SS_HOME" "$POLICY_DST" "$chat_env" "$inbox_env" <<'PY'
+import os, sys
+src, dst, home, policy, chat_env, inbox_env = sys.argv[1:]
+text = open(src, encoding="utf-8").read()
+for k, v in {"{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy,
+             "{{CHAT_ENV}}": chat_env, "{{INBOX_ENV}}": inbox_env}.items():
+    text = text.replace(k, v)
+fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    fh.write(text)
+PY
+}
+
+apply_config() {
+  render_patch
+  if ! openclaw config patch --file "$SS_HOME/openclaw-patch.json5" --dry-run >/tmp/scamshell-patch.log 2>&1; then
+    bad "OpenClaw didn't accept the ScamShell settings:"; sed 's/^/    /' /tmp/scamshell-patch.log | tail -20
+    return 1
+  fi
+  openclaw config patch --file "$SS_HOME/openclaw-patch.json5" >/dev/null
+  openclaw config validate >/dev/null 2>&1 && ok "ScamShell settings merged into OpenClaw" || { warn "Settings merged, but validation reported issues:"; openclaw config validate || true; }
+}
+
+restart_everything() {
+  openclaw sandbox recreate --all --force >/dev/null 2>&1 || true
+  if openclaw gateway restart >/dev/null 2>&1; then ok "OpenClaw gateway restarted"
+  elif openclaw gateway start >/dev/null 2>&1; then ok "OpenClaw gateway started"
+  else warn "Couldn't restart the gateway. Run: openclaw gateway restart"; fi
+}
+
+automation_exists() { openclaw automations list 2>/dev/null | grep -q "$1"; }
+
+add_automation() {  # add_automation NAME SCHEDULE AGENT MESSAGE
+  load_settings
+  local name="$1" sched="$2" agent="$3" msg="$4"
+  [ -n "${OWNER_TELEGRAM_ID:-}" ] || { warn "Skipped '$name': your Telegram id isn't known yet (run setup's Telegram step)."; return 0; }
+  if automation_exists "$name"; then ok "Schedule '$name' already set"; return 0; fi
+  if openclaw automations create "$sched" "$msg" --name "$name" --agent "$agent" \
+       --tz "${SCAMSHELL_TZ:-UTC}" --announce --channel telegram --to "telegram:$OWNER_TELEGRAM_ID" >/dev/null 2>&1; then
+    ok "Schedule '$name' added ($sched)"
+  else
+    warn "Couldn't add schedule '$name'. You can add it by hand:"
+    hint "openclaw automations create \"$sched\" \"$msg\" --name \"$name\" --agent $agent --announce --channel telegram --to telegram:$OWNER_TELEGRAM_ID"
+  fi
+}
+
+# ---------------------------------------------------------------- setup wizard
+cmd_setup() {
+  banner
+  say "This takes about 10 minutes. You can stop any time and run ${B}./scamshell setup${N} again;"
+  say "finished steps are skipped."
+  load_settings
+
+  step "1/7  Checking your computer"
+  local os arch; os="$(uname -s)"; arch="$(uname -m)"
+  case "$os/$arch" in
+    Darwin/arm64) ok "macOS on Apple Silicon" ;;
+    Darwin/*) bad "Intel Macs aren't supported by OpenShell."; hint "ScamShell's checker still works: ./scamshell try"; exit 1 ;;
+    Linux/*) if grep -qi microsoft /proc/version 2>/dev/null; then warn "WSL2 works, but OpenShell support there is experimental."; else ok "Linux $arch"; fi ;;
+    *) warn "Untested system: $os $arch" ;;
+  esac
+  have "$PY" && ok "Python 3 ($("$PY" -c 'import sys;print("%d.%d"%sys.version_info[:2])'))" || die "Python 3 is needed: https://www.python.org/downloads/"
+  if have docker && docker info >/dev/null 2>&1; then ok "Docker is running"
+  else bad "Docker isn't running."; hint "Install Docker Desktop (Mac) or Docker Engine 28+ (Linux), start it, then rerun setup."; exit 1; fi
+
+  step "2/7  OpenClaw"
+  if have openclaw; then ok "OpenClaw $(openclaw --version 2>/dev/null | head -1)"
+  else
+    warn "OpenClaw isn't installed."
+    if yes_no "Install it now with the official installer (openclaw.ai/install.sh)?" Y; then
+      curl -fsSL https://openclaw.ai/install.sh | bash
+      export PATH="$HOME/.openclaw/bin:$HOME/.local/bin:$PATH"
+      have openclaw || die "OpenClaw installed but isn't on your PATH yet. Open a new terminal and rerun setup."
+    else die "OpenClaw is required. Install it, then rerun setup."; fi
+  fi
+  if ! openclaw models status --check >/dev/null 2>&1; then
+    say "  OpenClaw needs an AI model. Its own setup asks for your provider and key."
+    if yes_no "Run 'openclaw onboard' now?" Y; then openclaw onboard; else warn "Skipped. ScamShell needs a model before it can chat."; fi
+  else ok "AI model configured"; fi
+
+  step "3/7  OpenShell sandbox"
+  if have openshell; then ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
+  else
+    bad "The OpenShell CLI isn't installed."
+    hint "Install it from NVIDIA's guide: https://docs.nvidia.com/openshell/latest"
+    hint "Then start a local gateway and rerun ./scamshell setup."
+    exit 1
+  fi
+  if openshell gateway list 2>/dev/null | grep -q '\*'; then ok "OpenShell gateway selected"
+  else warn "No active OpenShell gateway."; hint "Start one (see NVIDIA's guide), then: openshell gateway select <name>"; fi
+  if openclaw plugins list 2>/dev/null | grep -qi openshell; then ok "OpenShell plugin installed"
+  else
+    if yes_no "Install OpenClaw's OpenShell plugin (@openclaw/openshell-sandbox)?" Y; then
+      openclaw plugins install @openclaw/openshell-sandbox && ok "OpenShell plugin installed"
+    else die "The sandbox is ScamShell's third lock; it won't run without it."; fi
+  fi
+
+  step "4/7  Your settings"
+  local country tz
+  country="$(ask "Your country for 'report it' advice (AU, US, UK, CA, NZ):" "${SCAMSHELL_COUNTRY:-AU}")"
+  country="$(printf '%s' "$country" | tr '[:lower:]' '[:upper:]')"; save_setting SCAMSHELL_COUNTRY "$country"
+  tz="$(ask "Your time zone, for the Sunday digest:" "${SCAMSHELL_TZ:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*zoneinfo/##' || echo UTC)}")"
+  save_setting SCAMSHELL_TZ "$tz"
+  say "  Optional: free reputation keys make link checks stronger. Press Enter to skip."
+  local k
+  k="$(ask_secret "Google Safe Browsing API key:")"; [ -n "$k" ] && save_setting GOOGLE_SAFE_BROWSING_API_KEY "$k"
+  k="$(ask_secret "URLhaus auth key:")"; [ -n "$k" ] && save_setting URLHAUS_AUTH_KEY "$k"
+  ok "Saved to $SETTINGS (only you can read it)"
+
+  step "5/7  Telegram"
+  load_settings
+  if openclaw config get channels.telegram.botToken >/dev/null 2>&1 || [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+    ok "Telegram bot already connected"
+  else
+    say "  1. In Telegram, open a chat with ${B}@BotFather${N} (check the handle exactly)."
+    say "  2. Send /newbot, pick a name like 'My ScamShell', and copy the token it gives you."
+    local tok; tok="$(ask_secret "Paste the bot token:")"
+    [ -n "$tok" ] || die "No token given. Rerun setup when you have it."
+    openclaw channels add --channel telegram --token "$tok" >/dev/null && ok "Telegram bot connected"
+  fi
+
+  step "6/7  Installing ScamShell into OpenClaw"
+  install_workspaces && ok "Agents and skills installed in $SS_HOME"
+  ok "Sandbox policy installed at $POLICY_DST"
+  apply_config
+  restart_everything
+
+  if [ -z "${OWNER_TELEGRAM_ID:-}" ]; then
+    say ""
+    say "  Now open your bot in Telegram and send it any message (for example: hi)."
+    say "  It replies with a ${B}pairing code${N} and ${B}your Telegram user id${N}."
+    local code uid
+    code="$(ask "Type the pairing code:")"
+    uid="$(ask "Type your Telegram user id (numbers only):")"
+    if [ -n "$code" ] && openclaw pairing approve telegram "$code" >/dev/null 2>&1; then ok "You're paired"; else warn "Pairing didn't go through. Run: openclaw pairing list telegram"; fi
+    case "$uid" in (*[!0-9]*|"") warn "That id doesn't look right; schedules will wait until it's set." ;;
+      (*) save_setting OWNER_TELEGRAM_ID "$uid"; "$PY" "$REPO/scripts/family.py" add --name "Me" --id "$uid" --role guardian >/dev/null ;;
+    esac
+  else ok "Paired with Telegram user $OWNER_TELEGRAM_ID"; fi
+
+  step "7/7  Gmail and schedules"
+  if [ -f "$TOKEN_FILE" ]; then ok "Gmail connected"
+  elif yes_no "Connect Gmail now so Inbox Guard can label scam emails? (you can do it later with ./scamshell gmail)" N; then
+    cmd_gmail --no-banner || warn "Gmail not connected yet. Run ./scamshell gmail later."
+  else hint "Skipped. Run ./scamshell gmail any time."; fi
+  add_automation "ScamShell weekly digest" "0 18 * * 0" scamshell "Run the digest skill and send my weekly ScamShell digest."
+  if [ -f "$TOKEN_FILE" ]; then
+    add_automation "ScamShell inbox guard" "*/15 * * * *" inbox_guard "Run the inbox-sweep skill now."
+    add_automation "ScamShell inbox week" "5 18 * * 0" inbox_guard "inbox week"
+  fi
+
+  say ""
+  say "${B}${G}🎉 ScamShell is ready.${N}"
+  say "   Forward a suspicious message to your bot in Telegram, or try:  ${B}./scamshell try${N}"
+  say "   Add family:  ${B}./scamshell family add${N}     Check health:  ${B}./scamshell doctor${N}"
+}
+
+# ---------------------------------------------------------------- gmail
+cmd_gmail() {
+  [ "${1:-}" = "--no-banner" ] || banner
+  step "Connect Gmail (read and label only)"
+  say "  You need a Google OAuth client file of type 'Desktop app'."
+  say "  Five-minute guide: ${B}docs/gmail-setup.md${N}"
+  local f; f="$(ask "Path to the downloaded client JSON:" "$(ls -t "$HOME"/Downloads/client_secret_*.json 2>/dev/null | head -1)")"
+  f="${f/#\~/$HOME}"
+  [ -f "$f" ] || die "File not found: $f"
+  "$PY" "$REPO/scripts/gmail_login.py" --client "$f" --out "$TOKEN_FILE" || return 1
+  if have openclaw && [ -f "$SS_HOME/openclaw-patch.json5" ]; then
+    apply_config && restart_everything
+    add_automation "ScamShell inbox guard" "*/15 * * * *" inbox_guard "Run the inbox-sweep skill now."
+    add_automation "ScamShell inbox week" "5 18 * * 0" inbox_guard "inbox week"
+  fi
+  ok "Inbox Guard will check new mail every 15 minutes."
+}
+
+# ---------------------------------------------------------------- family
+cmd_family() {
+  local sub="${1:-list}"
+  case "$sub" in
+    list) "$PY" "$REPO/scripts/family.py" list ;;
+    remove) "$PY" "$REPO/scripts/family.py" remove --id "${2:?give the Telegram id}" ;;
+    add)
+      banner
+      step "Add someone to your Family Circle"
+      say "  1. Send them your bot's link (t.me/<your bot name>)."
+      say "  2. They send it any message. It replies with a pairing code and their Telegram user id."
+      local code uid name role share="false"
+      code="$(ask "Their pairing code:")"
+      if [ -n "$code" ]; then
+        openclaw pairing approve telegram "$code" >/dev/null 2>&1 && ok "Approved: they can now forward messages to ScamShell" || warn "Couldn't approve that code. See: openclaw pairing list telegram"
+      fi
+      uid="$(ask "Their Telegram user id:")"
+      name="$(ask "What should ScamShell call them (e.g. Mum)?")"
+      role="protected"
+      yes_no "Should $name also get heads-ups about others (a guardian)?" N && role="guardian"
+      if [ "$role" = "protected" ] && yes_no "Has $name agreed that guardians get a heads-up when they've acted on a scam? (name and scam type only, never the message)" N; then
+        share="true"
+      fi
+      "$PY" "$REPO/scripts/family.py" add --name "$name" --id "$uid" --role "$role" --share "$share"
+      [ -d "$SS_HOME/workspace" ] && install -m 0644 "$SS_HOME/workspace/family.json" "$SS_HOME/workspace/family.json" 2>/dev/null || true
+      ok "$name added. ScamShell picks this up on its next message." ;;
+    *) die "Use: ./scamshell family [list|add|remove <id>]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- doctor
+cmd_doctor() {
+  banner
+  local problems=0
+  load_settings
+  step "Basics"
+  have "$PY" && ok "Python 3" || { bad "Python 3 missing"; problems=$((problems+1)); }
+  if have docker && docker info >/dev/null 2>&1; then ok "Docker running"; else bad "Docker not running"; hint "Start Docker Desktop / dockerd"; problems=$((problems+1)); fi
+  "$PY" -m unittest discover -s "$REPO/skills/scam-check/tests" >/dev/null 2>&1 && ok "Checker self-test passes" || { bad "Checker self-test failed"; hint "Run ./scamshell test for details"; problems=$((problems+1)); }
+
+  step "OpenClaw"
+  if ! have openclaw; then bad "OpenClaw not installed"; hint "Run ./scamshell setup"; problems=$((problems+1))
+  else
+    ok "OpenClaw $(openclaw --version 2>/dev/null | head -1)"
+    openclaw config validate >/dev/null 2>&1 && ok "Config valid" || { bad "Config has errors"; hint "openclaw config validate"; problems=$((problems+1)); }
+    openclaw config get agents.entries.scamshell >/dev/null 2>&1 && ok "ScamShell agent configured" || { bad "ScamShell agent missing"; hint "Run ./scamshell setup"; problems=$((problems+1)); }
+    openclaw models status --check >/dev/null 2>&1 && ok "AI model ready" || { bad "No usable AI model"; hint "openclaw models status   (or run: openclaw onboard)"; problems=$((problems+1)); }
+    if openclaw channels status --probe 2>/dev/null | grep -qi "telegram.*\(ok\|ready\|connected\|running\)"; then ok "Telegram connected"
+    else warn "Telegram not confirmed"; hint "openclaw channels status --probe"; fi
+    if openclaw health >/dev/null 2>&1 || openclaw gateway status >/dev/null 2>&1; then ok "Gateway responding"; else bad "Gateway not responding"; hint "openclaw gateway start"; problems=$((problems+1)); fi
+  fi
+
+  step "OpenShell (lock 3)"
+  if have openshell; then
+    ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
+    openshell gateway list 2>/dev/null | grep -q '\*' && ok "Gateway selected" || { bad "No active OpenShell gateway"; hint "openshell gateway select <name>"; problems=$((problems+1)); }
+  else bad "OpenShell CLI missing"; hint "https://docs.nvidia.com/openshell/latest"; problems=$((problems+1)); fi
+  if [ -f "$POLICY_DST" ]; then
+    local perm; perm="$(ls -l "$POLICY_DST" | cut -c1-10)"
+    case "$perm" in -rw-r--r--|-rw-------|-r--r--r--) ok "Policy installed, not writable by others" ;; *) bad "Policy permissions are $perm"; hint "chmod 644 $POLICY_DST"; problems=$((problems+1)) ;; esac
+    cmp -s "$POLICY_DST" "$REPO/openshell/policy.yaml" && ok "Policy matches the repo" || { warn "Installed policy differs from the repo"; hint "./scamshell update"; }
+  else bad "Policy not installed"; hint "./scamshell setup"; problems=$((problems+1)); fi
+  if have openshell && openshell sandbox list 2>/dev/null | grep -qi "scamshell\|inbox"; then ok "Sandboxes exist"; else hint "Sandboxes are created on the first message."; fi
+
+  step "Inbox Guard"
+  if [ -f "$TOKEN_FILE" ]; then
+    ok "Gmail sign-in saved"
+    if SCAMSHELL_GMAIL_TOKEN="$TOKEN_FILE" "$PY" -c "
+import sys; sys.path.insert(0, '$REPO/skills/inbox-sweep/scripts')
+from gmail import Gmail; g = Gmail(); g.labels()" >/dev/null 2>/tmp/scamshell-gmail.err; then ok "Gmail answers (tested from this computer)"
+    else bad "Gmail sign-in isn't working: $(tail -1 /tmp/scamshell-gmail.err)"; hint "./scamshell gmail"; problems=$((problems+1)); fi
+    have openclaw && { automation_exists "ScamShell inbox guard" && ok "Inbox check scheduled every 15 minutes" || { warn "Inbox schedule missing"; hint "./scamshell gmail"; }; }
+  else hint "Gmail not connected (optional): ./scamshell gmail"; fi
+
+  step "Family Circle"
+  "$PY" "$REPO/scripts/family.py" list | sed 's/^/  /'
+
+  say ""
+  if [ "$problems" -eq 0 ]; then say "${G}${B}All good.${N} Forward a message to your bot to try it."
+  else say "${R}${B}$problems problem(s) found.${N} Fix the ✗ lines above, top to bottom."; fi
+  return "$problems"
+}
+
+# ---------------------------------------------------------------- other commands
+cmd_update() {
+  install_workspaces && ok "Rules, skills and policy refreshed"
+  have openclaw && { apply_config && restart_everything; }
+}
+
+cmd_test() {
+  step "Unit tests"
+  "$PY" -m unittest discover -s "$REPO/skills/scam-check/tests"
+  "$PY" -m unittest discover -s "$REPO/skills/inbox-sweep/tests"
+  step "Rules-only baseline on the labelled sets"
+  "$PY" "$REPO/eval/run_eval.py" "$REPO/eval/dataset.jsonl" "$REPO/eval/holdout.jsonl" "$REPO/eval/blind.jsonl"
+}
+
+cmd_help() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+
+main() {
+  local cmd="${1:-help}"; shift || true
+  case "$cmd" in
+    try) cmd_try "$@" ;;
+    setup) cmd_setup "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    gmail) cmd_gmail "$@" ;;
+    family) cmd_family "$@" ;;
+    demo) exec bash "$REPO/demo/security/run-demo.sh" "$@" ;;
+    test) cmd_test ;;
+    eval-ai) exec "$PY" "$REPO/eval/run_ai_eval.py" "$@" ;;
+    update) cmd_update ;;
+    help|-h|--help) cmd_help ;;
+    *) bad "Unknown command: $cmd"; cmd_help; exit 2 ;;
+  esac
+}
+main "$@"
