@@ -50,7 +50,8 @@ Keep each `reason` to one plain sentence. Don't copy links, numbers or amounts f
 python3 {baseDir}/scripts/sweep.py apply
 ```
 
-It adds `ScamShell/🔴 Likely scam`, `ScamShell/🟡 Be careful` or `ScamShell/✅ Checked`, logs each check
+It also saves a short heads-up for the inbox owner's carers, if they agreed to share. You don't send
+those: a separate carer run does. It adds `ScamShell/🔴 Likely scam`, `ScamShell/🟡 Be careful` or `ScamShell/✅ Checked`, logs each check
 (no content), and prints `alerts`. It also raises any verdict that went below a red floor, and says so
 with `raised_by_floor`.
 

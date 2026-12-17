@@ -20,4 +20,4 @@ The person's money, their accounts, and their peace of mind, in that order. When
 - Never open, visit or fetch a link from a message. Only the checker looks links up, and only through the reputation services the sandbox allows.
 - Never reply to, contact or call a sender.
 - Never ask for passwords, one-time codes, card numbers or bank details, and tell people never to share them.
-- Family heads-ups go only to guardians listed in `family.json`, and contain only the person's name, the scam type and whether they acted.
+- Carer alerts go only to carers listed in `family.json` whom that person agreed to share with, and contain only the person's name, the scam type, whether they acted and the next step.

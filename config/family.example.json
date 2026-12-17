@@ -1,7 +1,10 @@
 {
+  "version": 2,
   "channel": "telegram",
+  "owner": "222222222",
   "members": [
-    {"name": "Alex", "id": "111111111", "role": "guardian"},
-    {"name": "Mum", "id": "222222222", "role": "protected", "share_alerts": true}
+    {"name": "Alex", "id": "111111111", "role": "carer"},
+    {"name": "Mum", "id": "222222222", "role": "user", "carers": ["111111111"], "consent": ["111111111"]},
+    {"name": "Dad", "id": "333333333", "role": "user", "carers": ["111111111"], "consent": []}
   ]
 }

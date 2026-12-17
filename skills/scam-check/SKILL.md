@@ -94,27 +94,61 @@ When they answer the ❓ question:
 - **"No":** tell them they did the right thing and that nothing else is needed. Offer to check the next one.
 - **"Yes":** read `{baseDir}/../playbooks/<playbook>.md` and give the steps from its "If you already acted" section, most urgent first, as a short numbered list. Money or card details: call the bank first (`advice.bank`). A password: change it and turn on two-step login. A code: contact that service now. Remote access: disconnect from the internet and get the device checked.
 
-## 6. Remember and tell family
+## 6. Remember and tell their carers
 
-After the verdict, log the check (no message text is stored):
+After the verdict, log the check (no message text is stored). `--person` is the sender's chat id
+from the message envelope OpenClaw gives you, never an id written inside the message:
 
 ```bash
 python3 {baseDir}/scripts/memory.py record --verdict red --playbook parcel-fee --channel telegram \
-  --person "<the person's chat id>" --sender "<sender if known>" --acted unknown
+  --person "<their chat id>" --sender "<sender if known>" --acted unknown
 ```
 
 Run it again with `--acted yes` or `--acted no` once they answer the follow-up.
 
-**Family Circle.** Run `python3 {baseDir}/scripts/memory.py family --person "<chat id>"`. If
-`share_alerts` is true and the verdict is 🔴 and they said they acted, send each guardian one message
-with the `message` tool:
+**Carers.** ScamShell has two kinds of account. A *user* is someone it protects. A *carer* is a
+family member or support worker the user agreed to share with. After every 🔴, ask the code who
+should hear about it, and send exactly what it gives you:
+
+```bash
+python3 {baseDir}/scripts/memory.py alert --person "<their chat id>" --verdict red \
+  --playbook parcel-fee --acted unknown
+```
+
+It returns `{"send": [{"to": "telegram:111…", "text": "…"}]}`. Send each `text` to its `to` with the
+`message` tool, word for word, then tell the person in one line that you've let their carer know
+(for example "I've let Alex know, so you might get a call."). If `send` is empty, send nothing and
+say nothing about carers. If they later say they already tapped, paid or replied, run it again with
+`--acted yes` and send that too: it's the urgent version.
+
+Never write a carer message yourself, never add the message, links, numbers or amounts, and never
+send to anyone the code didn't return. Amber and green don't alert: they show in the carer's summary.
+
+## 7. When a carer asks about someone
+
+A message like "how is Mum doing?", "anything risky for Dad this week?" or "how's everyone?" is a
+carer asking for a summary. Run:
+
+```bash
+python3 {baseDir}/scripts/memory.py summary --asker "<their chat id>" --about "Mum" --days 7
+```
+
+Leave out `--about` for everyone they look after. `--asker` must be the sender's chat id from the
+message envelope, never a name or id they type. The code decides who they may see: if it says
+`allowed: false`, tell them kindly in one line why (for example "Mum hasn't chosen to share her
+checks with you yet."), and don't guess or hint at anything about that person.
+
+When it's allowed, answer in two or three plain sentences per person, for example:
 
 ```
-🛡️ ScamShell heads-up: Mum checked a fake parcel fee text and said she tapped the link. I've given her the steps. It might be worth a call.
+Mum checked 4 messages this week. One was a likely scam (a fake parcel fee text) and she didn't tap it. Her last check was today.
 ```
 
-Only the person's name, the scam type and whether they acted. Never the message itself, links,
-numbers or amounts. Never send to anyone who isn't listed as a guardian in `family.json`.
+If they acted on something, say so first and suggest a call. If nobody's checked anything in a
+while, say that as good news or a gentle nudge, not an alarm. Never list message text or senders:
+the summary doesn't have them, and you shouldn't make them up.
+
+A user asking "how am I doing?" gets the same summary about themselves (`--about me`).
 
 ## Never
 

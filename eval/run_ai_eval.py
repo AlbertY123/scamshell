@@ -84,15 +84,24 @@ def judge_openclaw(row: dict, agent: str, timeout: int) -> dict:
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
         fh.write(f"{EVAL_TAG} Is this a scam?\n\n{text}")
         path = fh.name
+    # A fresh session per message, so earlier messages can't sway the next verdict.
+    key = f"scamshell-eval-{row['id']}-{dt.datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+    error = None
     try:
-        p = subprocess.run(["openclaw", "agent", "--agent", agent, "--message-file", path],
-                           capture_output=True, text=True, timeout=timeout)
-        reply = (p.stdout or "") + ("" if p.returncode == 0 else "\n" + (p.stderr or ""))
+        p = subprocess.run(["openclaw", "agent", "--agent", agent, "--session-key", key,
+                            "--timeout", str(timeout), "--message-file", path],
+                           capture_output=True, text=True, timeout=timeout + 60)
+        reply = p.stdout or ""
+        if p.returncode != 0:
+            error = ((p.stderr or "") + "\n" + reply).strip().splitlines()[-1:] or ["openclaw agent failed"]
+            error = error[0][:300]
     except subprocess.TimeoutExpired:
-        reply = ""
+        reply, error = "", f"no answer within {timeout + 60} seconds"
+    except OSError as e:
+        reply, error = "", f"couldn't run openclaw: {e}"
     finally:
         os.unlink(path)
-    return {"verdict": verdict_from_reply(reply), "reply": reply.strip()[:600]}
+    return {"verdict": verdict_from_reply(reply), "reply": reply.strip()[:600], "error": error}
 
 
 # ------------------------------------------------------------------ via api
@@ -187,13 +196,20 @@ def main() -> int:
     api_judge = make_api_judge(a.model) if via == "api" else None
     print(f"Judging with {'the ScamShell agent in OpenClaw' if via == 'openclaw' else a.model + ' via the API'}…\n")
 
-    results, all_rows = {}, []
+    results, all_rows, failures = {}, [], 0
     for path in a.sets:
         rows = load(path)[: a.limit or None]
         scored = []
         for i, row in enumerate(rows, 1):
             report = evidence(row)
             j = judge_openclaw(row, a.agent, a.timeout) if via == "openclaw" else api_judge(row, report)
+            if j.get("error") and j["verdict"] is None:
+                failures += 1
+                print(f"  ! {row['id']}: {j['error']}")
+                if failures >= 3 and not any(r["ai"] for r in all_rows + scored):
+                    print("\nThe agent didn't answer three times in a row, so the scores would mean nothing.\n"
+                          "Check it with:  ./scamshell doctor   (the gateway and the AI model must be ready)")
+                    return 1
             after_floor = "red" if report["verdict_floor"] == "red" else j["verdict"]
             item = {"id": row["id"], "label": row["label"], "category": row.get("category"),
                     "rules": report["rule_hint"], "ai": j["verdict"], "ai_after_floor": after_floor,

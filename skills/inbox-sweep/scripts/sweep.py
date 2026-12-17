@@ -4,12 +4,16 @@
   python3 sweep.py fetch [--max 20] [--source gmail|demo:<folder>]
   python3 sweep.py apply --decisions /sandbox/inbox/decisions.json [--source ...]
   python3 sweep.py week
+  python3 sweep.py carer-alerts --carer 111111111
 
 fetch   Reads new inbox mail (never mail it has already checked), runs the scam checker on
         each one, and writes /sandbox/inbox/batch.json for the agent to judge.
 apply   Reads the agent's decisions, enforces the red floor, adds one ScamShell label per
         message, logs each check (no content), and prints the alerts to pass on.
 week    Inbox numbers for the last 7 days, for the weekly line.
+carer-alerts
+        Heads-ups waiting for one carer about likely scam emails, then clears them. Only
+        when this inbox's owner is a protected person who agreed to share with that carer.
 
 --source demo:<folder> reads .eml files from a folder instead of Gmail, so you can try the
 whole flow without connecting a mailbox. Labels then go to a local file.
@@ -30,7 +34,7 @@ SKILLS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(SKILLS, "scam-check", "scripts"))
 sys.path.insert(0, HERE)
 
-from scamcheck import state  # noqa: E402
+from scamcheck import circle, state  # noqa: E402
 from scamcheck.core import check_email  # noqa: E402
 
 LABELS = {
@@ -160,6 +164,7 @@ def cmd_apply(source, decisions_path: str) -> dict:
     seen_path = os.path.join(state.state_dir(), "inbox_seen.json")
     seen = _load(seen_path, {})
     alerts, counts = [], {"red": 0, "amber": 0, "green": 0}
+    owner = (state.family() or {}).get("owner")  # whose inbox this is, so carers' summaries count it
     for msg_id, info in pending.items():
         d = decisions.get(msg_id, {})
         verdict = d.get("verdict") if d.get("verdict") in RANK else info["hint"]
@@ -172,7 +177,8 @@ def cmd_apply(source, decisions_path: str) -> dict:
         if upgraded:
             reason = "Hard evidence: " + ", ".join(info.get("hard_flags") or ["known scam signal"]).replace("_", " ")
         source.label(msg_id, LABELS[verdict])
-        state.record(verdict, playbook if verdict != "green" else None, channel="email", sender=info["from"])
+        state.record(verdict, playbook if verdict != "green" else None, channel="email", sender=info["from"],
+                     person=owner)
         seen[msg_id] = int(time.time())
         counts[verdict] += 1
         if verdict in ("red", "amber"):
@@ -184,8 +190,42 @@ def cmd_apply(source, decisions_path: str) -> dict:
     _save(seen_path, seen)
     _save(os.path.join(box, "pending.json"), {})
     alerts.sort(key=lambda a: -RANK[a["verdict"]])
-    return {"labelled": counts, "alerts": alerts,
+    queued = queue_carer_alerts([a for a in alerts if a["verdict"] == "red"])
+    return {"labelled": counts, "alerts": alerts, "carer_alerts_queued": queued,
             "reply": "NO_REPLY" if not any(a["verdict"] == "red" for a in alerts) else "send the alert"}
+
+
+def _queue_path() -> str:
+    return os.path.join(state.state_dir(), "carer-queue.json")
+
+
+def queue_carer_alerts(reds: list[dict]) -> int:
+    """Save one heads-up per carer for each likely scam email. No subject, sender or links."""
+    fam = state.family()
+    owner = (fam or {}).get("owner")
+    if not reds or not owner:
+        return 0
+    queue = _load(_queue_path(), [])
+    n = 0
+    for a in reds:
+        for item in circle.alert(fam, owner, "red", a.get("playbook"), None, channel="email")["send"]:
+            queue.append({"to": item["to"], "text": item["text"], "ts": int(time.time())})
+            n += 1
+    _save(_queue_path(), queue[-200:])
+    return n
+
+
+def cmd_carer_alerts(carer: str) -> dict:
+    to = "telegram:" + circle.norm_id(carer)
+    queue = _load(_queue_path(), [])
+    mine = [q for q in queue if q.get("to") == to]
+    if not mine:
+        return {"reply": "NO_REPLY"}
+    _save(_queue_path(), [q for q in queue if q.get("to") != to])
+    texts = list(dict.fromkeys(q["text"] for q in mine))  # same scam type twice reads once
+    if len(mine) > len(texts):
+        texts.append(f"({len(mine)} likely scam emails in total, all labelled in Gmail.)")
+    return {"reply": "\n\n".join(texts), "count": len(mine)}
 
 
 def cmd_week() -> dict:
@@ -197,7 +237,8 @@ def cmd_week() -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["fetch", "apply", "week"])
+    ap.add_argument("cmd", choices=["fetch", "apply", "week", "carer-alerts"])
+    ap.add_argument("--carer", help="with carer-alerts: the carer's Telegram id")
     ap.add_argument("--source", default=os.environ.get("SCAMSHELL_INBOX_SOURCE", "gmail"))
     ap.add_argument("--max", type=int, default=20)
     ap.add_argument("--decisions", default=None)
@@ -206,6 +247,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "week":
             out = cmd_week()
+        elif a.cmd == "carer-alerts":
+            if not a.carer:
+                raise ValueError("carer-alerts needs --carer <telegram id>")
+            out = cmd_carer_alerts(a.carer)
         elif a.cmd == "fetch":
             out = cmd_fetch(make_source(a.source), a.max, a.country)
         else:

@@ -21,7 +21,17 @@ ok "$(sudo docker --version)"
 
 step "NVIDIA OpenShell (NVIDIA's official installer)"
 if ! command -v openshell >/dev/null; then
-  sg docker -c 'curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | sh'
+  # The installer takes the newest release, which needs a .deb for this machine. Some releases
+  # shipped without one, so use the newest that has it, or the last one ScamShell tested.
+  arch="$(dpkg --print-architecture)"
+  ver="${SCAMSHELL_OPENSHELL_VERSION:-}"
+  if [ -z "$ver" ]; then
+    latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/ai-openshell/openshell/releases/latest | sed 's#.*/tag/##' || true)"
+    if [ -n "$latest" ] && curl -fsSL "https://github.com/ai-openshell/openshell/releases/download/$latest/openshell-checksums-sha256.txt" \
+         | grep -E "openshell[-_].*[-_]${arch}\.deb" >/dev/null; then ver="$latest"; else ver="v0.1.12"; fi
+  fi
+  curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh -o /tmp/openshell-install.sh
+  sg docker -c "OPENSHELL_VERSION=$ver sh /tmp/openshell-install.sh"
 fi
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 ok "$(openshell --version 2>/dev/null | head -1)"

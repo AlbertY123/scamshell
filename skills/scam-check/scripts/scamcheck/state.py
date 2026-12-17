@@ -14,8 +14,11 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import time
 from collections import Counter
+
+from . import circle
 
 VERDICTS = ("red", "amber", "green")
 
@@ -32,16 +35,36 @@ WATCH_LIST = [
 ]
 
 
-def state_dir() -> str:
+def _candidates() -> list[str]:
     env = os.environ.get("SCAMSHELL_STATE")
     if env:
-        path = env
-    elif os.path.isdir("/sandbox") and os.access("/sandbox", os.W_OK):
-        path = "/sandbox/state"
-    else:
-        path = os.path.join(os.path.expanduser("~"), ".scamshell", "state")
-    os.makedirs(path, mode=0o700, exist_ok=True)
-    return path
+        return [env]
+    # Inside the OpenShell sandbox only /sandbox and /tmp are writable, so try those first.
+    return ["/sandbox/state", os.path.join(os.path.expanduser("~"), ".scamshell", "state"),
+            os.path.join(tempfile.gettempdir(), "scamshell-state")]
+
+
+def state_dir() -> str:
+    """The first state folder we can really write to.
+
+    os.access() can say yes while the sandbox (Landlock) still says no, so this tries a real
+    write before trusting a folder. That's what caused the one-off "permission error" on a
+    cold first run.
+    """
+    last: Exception | None = None
+    for path in _candidates():
+        if path.startswith("/sandbox/") and not os.path.isdir("/sandbox"):
+            continue
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            probe = os.path.join(path, ".write-test")
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            os.remove(probe)
+            return path
+        except OSError as e:
+            last = e
+    raise PermissionError(f"ScamShell can't write its memory anywhere ({last})")
 
 
 def _salt(d: str) -> bytes:
@@ -68,6 +91,11 @@ def normalise_sender(sender: str) -> str:
 
 def _hash(kind: str, value: str, d: str) -> str:
     return hashlib.sha256(_salt(d) + kind.encode() + b"|" + value.encode()).hexdigest()[:24]
+
+
+def person_key(person: str, d: str | None = None) -> str:
+    """Salted hash of a chat id, the same for "telegram:123", "tg:123" and "123"."""
+    return _hash("person", circle.norm_id(person), d or state_dir())
 
 
 def _load(path: str, default):
@@ -102,9 +130,14 @@ def record(verdict: str, playbook: str | None = None, channel: str = "chat", per
         raise ValueError(f"verdict must be one of {VERDICTS}")
     d = state_dir()
     ts = int(now if now is not None else time.time())
+    if person and acted is not None:
+        # The follow-up answer ("did you tap it?") belongs to the check just made, not a new one.
+        updated = _set_acted(d, person_key(person, d), verdict, playbook or None, bool(acted), ts)
+        if updated:
+            return updated
     entry = {"ts": ts, "verdict": verdict, "playbook": playbook or None, "channel": channel}
     if person:
-        entry["person"] = _hash("person", person.strip().lower(), d)
+        entry["person"] = person_key(person, d)
     if acted is not None:
         entry["acted"] = bool(acted)
     if sender:
@@ -121,6 +154,37 @@ def record(verdict: str, playbook: str | None = None, channel: str = "chat", per
     with open(os.path.join(d, "checks.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
     return entry
+
+
+FOLLOW_UP_WINDOW = 6 * 3600
+
+
+def _set_acted(d: str, key: str, verdict: str, playbook, acted: bool, ts: int) -> dict | None:
+    """Mark this person's latest matching check from the last few hours as acted on or not."""
+    path = os.path.join(d, "checks.jsonl")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    for i in range(len(lines) - 1, -1, -1):
+        try:
+            e = json.loads(lines[i])
+        except ValueError:
+            continue
+        if e.get("person") != key:
+            continue
+        if (ts - e.get("ts", 0) > FOLLOW_UP_WINDOW or e.get("verdict") != verdict
+                or e.get("playbook") != playbook or e.get("acted") is not None):
+            return None
+        e["acted"] = acted
+        lines[i] = json.dumps(e)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+        return dict(e, updated=True)
+    return None
 
 
 def _entries(d: str, since: float) -> list[dict]:
@@ -171,6 +235,24 @@ def digest(days: int = 7, now: float | None = None) -> dict:
     }
 
 
+def forget_person(person: str) -> int:
+    """Delete one person's check log lines. Returns how many were removed."""
+    d = state_dir()
+    key = person_key(person, d)
+    path = os.path.join(d, "checks.jsonl")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except OSError:
+        return 0
+    keep = [ln for ln in lines if f'"person": "{key}"' not in ln]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.writelines(keep)
+    os.replace(tmp, path)
+    return len(lines) - len(keep)
+
+
 def forget_all() -> None:
     d = state_dir()
     for name in ("checks.jsonl", "senders.json"):
@@ -192,31 +274,49 @@ def family_path() -> str:
     return "/agent/family.json"
 
 
-def family_lookup(person: str) -> dict:
-    """Who is this person in the Family Circle, and who should get a heads-up?
+def family() -> dict | None:
+    return circle.load(family_path())
 
-    family.json is written by the operator during setup and mounted read-only, so a
-    scam message can't add itself as a "guardian".
+
+def family_lookup(person: str) -> dict:
+    """Who is this person in the Family Circle, and which carers may hear about them?"""
+    return circle.lookup(family(), person)
+
+
+def carer_alert(person: str, verdict: str, playbook: str | None = None, acted: bool | None = None,
+                channel: str = "chat") -> dict:
+    """The exact carer heads-ups for one check (see circle.alert)."""
+    return circle.alert(family(), person, verdict, playbook, acted, channel)
+
+
+def summary(asker: str, about: str | None = None, days: int = 7, now: float | None = None) -> dict:
+    """Recent checks for the people the asker may see. Counts and scam types only.
+
+    The access check runs here, in code, not in the model's judgement: a user sees only
+    themselves, a carer only the people linked to them who agreed to share.
     """
-    data = _load(family_path(), None)
-    if not data:
-        return {"in_family": False, "reason": "no family.json"}
-    pid = (person or "").strip().lower().removeprefix("telegram:").removeprefix("tg:")
-    members = data.get("members", [])
-    me = next((m for m in members if str(m.get("id", "")).lower().removeprefix("telegram:") == pid), None)
-    if not me:
-        return {"in_family": False}
-    guardians = [
-        {"name": m.get("name"), "channel": m.get("channel", data.get("channel", "telegram")), "to": m["id"]}
-        for m in members
-        if m is not me and m.get("role") == "guardian" and m.get("id")
-    ]
-    share = bool(me.get("share_alerts", False))
-    return {
-        "in_family": True,
-        "name": me.get("name"),
-        "role": me.get("role", "member"),
-        "share_alerts": share,
-        "guardians": guardians if share else [],
-        "rule": "Send guardians only the verdict, the scam type and whether the person acted. Never the message itself.",
-    }
+    access = circle.can_see(family(), asker, about)
+    if not access["allowed"]:
+        return {"allowed": False, "why": access["why"]}
+    d = state_dir()
+    now = now if now is not None else time.time()
+    rows = _entries(d, now - days * 86400)
+    people = []
+    for p in access["people"]:
+        key = person_key(p["id"], d)
+        mine = [r for r in rows if r.get("person") == key]
+        risky = [r for r in mine if r["verdict"] in ("red", "amber")]
+        kinds = Counter(r["playbook"] for r in risky if r.get("playbook"))
+        last = max((r["ts"] for r in mine), default=None)
+        people.append({
+            "name": p["name"],
+            "checks": len(mine),
+            "red": sum(r["verdict"] == "red" for r in mine),
+            "amber": sum(r["verdict"] == "amber" for r in mine),
+            "green": sum(r["verdict"] == "green" for r in mine),
+            "acted": sum(1 for r in mine if r.get("acted")),
+            "scam_types": [{"type": circle.plain(k), "count": c} for k, c in kinds.most_common(3)],
+            "days_since_last_check": None if last is None else int((now - last) // 86400),
+        })
+    return {"allowed": True, "days": days, "people": people,
+            "note": "Counts and scam types only. ScamShell never keeps message text."}

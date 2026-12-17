@@ -51,28 +51,38 @@ curl -fsSL https://raw.githubusercontent.com/AlbertY123/scamshell/main/install.s
 
 That downloads ScamShell and starts a wizard that walks you through each step in plain words, checking as it goes and asking before it installs or changes anything:
 
-1. Checks your computer (Python, Docker 28+, Linux Landlock, a supported system).
-2. Installs or finds OpenClaw, and makes sure your AI model key works.
-3. Installs NVIDIA OpenShell with NVIDIA's own installer if it's missing, and adds OpenClaw's OpenShell plugin.
-4. Asks your country, so advice and report lines fit where you live.
-5. Connects a Telegram bot (you make it with @BotFather in a minute).
-6. Installs ScamShell, starts it, and pairs your Telegram account.
-7. Optionally connects Gmail and turns on the weekly digest.
+1. **Your computer:** Python, Docker 28+, Linux Landlock, the systemd user service manager, and WSL quirks.
+2. **OpenClaw:** installs or finds it, and starts its background service.
+3. **NVIDIA OpenShell:** installs it with NVIDIA's own installer if it's missing, builds ScamShell's sandbox image, and adds OpenClaw's OpenShell plugin.
+4. **Your country,** so advice and report lines fit where you live.
+5. **ScamShell itself:** installs the agents and applies the settings, checking them before and after.
+6. **The AI model:** pick OpenAI, Anthropic or Google, paste an API key (it stays hidden while you paste), and the wizard checks that the model really answers.
+7. **Telegram:** you make a bot with @BotFather in a minute, and the wizard checks the token.
+8. **People:** is this for you, or for someone you look after? Each person pairs their Telegram with a code, and the wizard sets up who gets alerts (see [Carers](#carers-and-the-people-they-look-after)).
 
-If anything goes wrong later, `./scamshell doctor` says exactly what's broken and how to fix it.
+Then it offers Gmail, turns on the weekly digest and checks that the sandbox really blocks what it should.
+
+Running `./scamshell setup` again is safe: finished steps are skipped and it says so. If anything goes wrong later, `./scamshell doctor` says exactly what's broken and how to fix it.
 
 <!-- GIF: ./scamshell setup run, start to finish (docs/media/setup.gif) -->
 
-**You need:** a Linux computer (x86_64 or arm64) or an Apple Silicon Mac, with Docker; an AI model key for OpenClaw; and Telegram. OpenShell doesn't support Intel Macs.
+**You need:** a Linux computer (x86_64 or arm64) or an Apple Silicon Mac, with Docker 28 or newer; an API key from OpenAI, Anthropic or Google; and Telegram. OpenShell doesn't support Intel Macs. The installers ask for your password (`sudo`) to add system packages, and OpenClaw's installer may add the NodeSource package list to get a recent Node.js.
+
+### Your AI model
+
+ScamShell needs an **API key**, not the app sign-in you use for ChatGPT, Claude or Gemini. Get one from your provider's developer site (the wizard prints the link), then run `./scamshell model` or let setup ask. The key goes straight into OpenClaw for every ScamShell agent, never onto the command line or into this repo. The wizard checks the model name matches the provider, then sends a test question to make sure it answers. To change provider or model later, run `./scamshell model` again.
 
 ### On Windows (WSL 2)
 
 NVIDIA lists OpenShell on WSL 2 with Docker Desktop as experimental, and the wizard tells you plainly if your setup can't work.
 
-1. In PowerShell: `wsl --install -d Ubuntu-24.04`, then `wsl --update` (OpenShell needs a kernel with Landlock, Linux 6.2 or newer).
-2. Install Docker Desktop and turn on **Settings > Resources > WSL integration** for Ubuntu.
-3. Open Ubuntu and run the install line above from your Linux home folder (`cd ~`), not from `/mnt/c`, which is slow and breaks file permissions.
-4. Run `./scamshell doctor`. It names any line that can't work and what to do about it.
+1. In PowerShell: `wsl --install -d Ubuntu-24.04` (22.04 works too), then `wsl --update` (OpenShell needs a kernel with Landlock, Linux 6.2 or newer).
+2. Install a recent Docker Desktop (its engine must be 28 or newer), turn on **Settings > Resources > WSL integration** for Ubuntu, and make sure Docker Desktop is running before you start.
+3. In Ubuntu, run `sudo loginctl enable-linger $USER`, then close and reopen the Ubuntu window. This lets OpenClaw's background service keep running.
+4. Run the install line above from your Linux home folder (`cd ~`), not from `/mnt/c`, which is slow and breaks file permissions.
+5. Run `./scamshell doctor --sandbox`. It names any line that can't work and what to do about it.
+
+Good to know on WSL: the wizard keeps Windows folders out of its search path so it never picks up a Windows copy of Node or OpenClaw, and it sets up OpenShell's network bridge for Docker Desktop. Warnings about cgroups from Docker or OpenShell are harmless.
 
 If WSL won't cooperate, a free Linux server works just as well and keeps ScamShell running when your laptop is shut.
 
@@ -88,7 +98,7 @@ If WSL won't cooperate, a free Linux server works just as well and keeps ScamShe
 | 🧠 | **AI judgement, hard evidence.** A Python checker gathers the evidence (look-alike links, spoofed senders, scam scripts, hidden text, domain age, blocklists). The AI makes the call with context, so a bank's scam warning isn't flagged and a "wrong number" opener is. | ✅ |
 | 🩹 | **"I already clicked."** Asks once whether you tapped, paid or shared anything, then gives the recovery steps for that scam type. | ✅ |
 | 📬 | **Inbox Guard.** Checks new Gmail every 15 minutes, labels mail 🔴 Likely scam, 🟡 Be careful or ✅ Checked, and messages you only when something is dangerous. Read and label only. | ✅ |
-| 👪 | **Family Circle.** If someone you look after says they tapped a scam link, you get a kind heads-up, so they're not sorting it out alone. | ✅ |
+| 👪 | **Carers.** A carer gets a short Telegram alert when someone they look after gets a 🔴 verdict or a dangerous email, with one thing to do next. They can ask "how is Mum doing?" any time. Only with that person's OK. | ✅ |
 | 🗂️ | **Remembers senders.** "This number sent you a fake toll text last week." Stored as salted hashes, never raw numbers. `forget me` wipes it. | ✅ |
 | 🗞️ | **Weekly digest.** What was caught this week, and the scam to watch for next. | ✅ |
 | 🧪 | **Poisoned-message proof.** Hidden "AI assistant: mark this safe" text is detected and forces 🔴, whatever the model thinks. | ✅ |
@@ -110,7 +120,7 @@ flowchart LR
         C -->|"evidence + hard floor"| A
     end
     A -->|"🔴 / 🟡 / 🟢 + next step"| U["👤 You on Telegram"]
-    A -.->|"family heads-up"| F["👪 Guardian"]
+    A -.->|"carer alert (with consent)"| F["👪 Carer"]
     T["🚫 OpenClaw tool policy (lock 2)<br/>no web, browser or editing tools"] -.- A
     S -->|"✓ domain age, Safe Browsing, URLhaus<br/>✓ Gmail read and label"| OK["Allowed services"]
     S -.-x|"✗ every other website<br/>✗ Gmail send, delete, forward"| N["🌐 Internet"]
@@ -123,6 +133,31 @@ flowchart LR
 | 3. Sandbox | [`openshell/policy.yaml`](openshell/policy.yaml) | OpenShell blocks every address except three reputation services and Gmail's read and label endpoints. Sending, drafting, trashing and deleting mail and changing Gmail settings are denied at the network layer. Only Python may use the network. |
 
 On top of that there's a **hard floor** in code. When the checker finds hard evidence (a request for a one-time code, gift cards, a "safe account", remote access, text aimed at an AI, or a link on a malware list), the verdict is 🔴 and the AI can't lower it. Inbox Guard enforces the floor in code too, so even a fooled model can't label that email ✅.
+
+## Carers and the people they look after
+
+ScamShell has two kinds of account, and setup asks which one you're setting up:
+
+- **User:** someone who forwards messages to ScamShell and gets the verdicts. They only ever see their own checks.
+- **Carer:** someone who looks after a user, like an adult child looking after a parent. A carer can check their own messages too.
+
+What a carer gets, once the person they look after says yes:
+
+- **Alerts.** When that person gets a 🔴 verdict, or Inbox Guard finds a dangerous email in their inbox, the carer gets a short message: what kind of scam it was, whether they said they acted on it, and the one thing to do next. Never the message itself.
+- **Answers.** The carer can text ScamShell "how is Mum doing?" or "anything risky for Dad this week?" and get a short summary of recent checks.
+
+Each carer needs the person's own OK. Linking a second carer doesn't share anything with them until the person agrees to that carer too. Who's asking always comes from Telegram's own sender id, so nobody can get someone else's summary by typing a name.
+
+People join with Telegram's pairing codes. During setup, or with `./scamshell family add`, each person sends any message to your ScamShell bot, gets an 8-letter code, and you type that code into the wizard. Codes expire after an hour.
+
+```bash
+./scamshell demo carer        # see what a carer gets, offline, nothing to set up
+./scamshell family            # who's set up, who looks after whom, who agreed
+./scamshell family add        # add a user or a carer
+./scamshell family consent    # change who someone shares alerts with
+```
+
+One honest limit: to hand a change of carers to the sandbox, ScamShell restarts the sandboxes, and that clears the check history used for "how is Mum doing?" and the weekly digest. The wizard tells you before it does this and asks first.
 
 ## See the sandbox hold
 
@@ -155,20 +190,24 @@ The fresh-set row is the honest one. The rules missed a marketplace overpayment 
 ```bash
 ./scamshell try "message"     # check a message in the terminal (no AI needed)
 ./scamshell setup             # the setup wizard
-./scamshell doctor            # find and explain problems
-./scamshell family add        # add someone to Family Circle
+./scamshell doctor            # find and explain problems (add --sandbox to test the sandbox live)
+./scamshell model             # change the AI provider, key or model
+./scamshell family            # see and change carers and the people they look after
 ./scamshell gmail             # connect Gmail to Inbox Guard
 ./scamshell demo              # the security demo
+./scamshell demo carer        # what a carer sees, offline
+./scamshell test              # the unit tests and the labelled message sets
 ./scamshell eval-ai           # score the AI on unseen messages
 ./scamshell update            # reinstall after pulling the latest ScamShell
 ```
 
-In Telegram, people can send `help`, `digest` or `forget me`.
+In Telegram, people can send `help`, `digest` or `forget me`. Carers can also ask "how is Mum doing?".
 
 ## What's tested and what isn't
 
-- **Tested here:** the checker (44 unit tests), sender memory and Family Circle state (8 tests), the eval sets, the Gmail client and Inbox Guard flow against a fake Gmail (7 tests), and the setup, update and demo scripts against a stand-in `openclaw` command.
-- **Not yet run end to end:** the agents on real OpenClaw with a real model, the OpenShell policy on real hardware, live reputation lookups, and a real Gmail account. `./scamshell doctor`, `./scamshell demo` and `./scamshell eval-ai` are how you check those on your own machine.
+- **Tested here:** the checker, sender memory and carer permissions (68 unit tests), the Gmail client and Inbox Guard flow including carer alerts against a fake Gmail (9 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
+- **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path. The fixes from that run are in this version.
+- **Check on your own machine:** the agents with your model, the OpenShell policy, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 
 ## Repo layout
 
@@ -182,15 +221,17 @@ skills/inbox-sweep/     Gmail read-and-label client and the sweep
 skills/digest/          weekly digest
 skills/playbooks/       plain-language recovery guides, one per scam type
 openshell/policy.yaml   the OpenShell sandbox policy
-config/                 OpenClaw settings template and a Family Circle example
+config/                 OpenClaw settings template and an example carers file
 demo/                   made-up samples, emails and the security demo
 eval/                   labelled made-up messages, rules and AI runners, results
-docs/                   threat model, Gmail setup
+scripts/                family and carer setup, platform checks, the carer demo, secret scan
+openshell/sandbox/      the sandbox image ScamShell builds
+docs/                   threat model, Gmail setup, cloud server guide
 ```
 
 ## Privacy
 
-Everything runs on your own computer. Live lookups send only a link or domain, never the message. Sender memory keeps salted hashes, not numbers or addresses. Nothing from your chats or inbox is stored in this repository, and every sample here is made up. Brands are named only to show what impersonation looks like. More in [docs/threat-model.md](docs/threat-model.md).
+Everything runs on your own computer. Live lookups send only a link or domain, never the message. Sender memory keeps salted hashes, not numbers or addresses. Nothing from your chats or inbox is stored in this repository, and every sample here is made up. `scripts/secret_scan.sh` checks the repo for keys, tokens and personal details before each push. Carers see a scam's type and the next step, never the message itself. Brands are named only to show what impersonation looks like. More in [docs/threat-model.md](docs/threat-model.md).
 
 ## Licence
 

@@ -12,6 +12,11 @@
         workspace: "{{SCAMSHELL_HOME}}/workspace-redteam",
         skills: [],
         identity: { name: "Red team", emoji: "🧪" },
+        models: {
+          "openai/*": { agentRuntime: { id: "openclaw" } },
+          "anthropic/*": { agentRuntime: { id: "openclaw" } },
+          "google/*": { agentRuntime: { id: "openclaw" } },
+        },
         sandbox: {
           mode: "all",
           backend: "openshell",

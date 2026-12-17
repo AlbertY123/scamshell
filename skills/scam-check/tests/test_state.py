@@ -74,7 +74,7 @@ class StateTests(unittest.TestCase):
             ]}, fh)
         mum = state.family_lookup("telegram:222")
         self.assertTrue(mum["share_alerts"])
-        self.assertEqual([g["to"] for g in mum["guardians"]], ["111"])
+        self.assertEqual([g["to"] for g in mum["guardians"]], ["telegram:111"])
         self.assertEqual(state.family_lookup("333")["guardians"], [])
         self.assertFalse(state.family_lookup("999")["in_family"])
 

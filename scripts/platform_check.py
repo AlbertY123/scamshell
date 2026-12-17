@@ -64,11 +64,12 @@ def detect_platform() -> str:
 
 def docker_desktop() -> bool:
     try:
-        out = subprocess.run(["docker", "info", "--format", "{{.OperatingSystem}}"],
-                             capture_output=True, text=True, timeout=15).stdout
+        res = subprocess.run(["docker", "info", "--format", "{{.OperatingSystem}}"],
+                             capture_output=True, text=True, timeout=45)
     except (OSError, subprocess.SubprocessError):
         return False
-    return "docker desktop" in out.lower()
+    # A failed `docker info` can still print text, so only trust a clean answer.
+    return res.returncode == 0 and "docker desktop" in res.stdout.lower()
 
 
 def main() -> int:

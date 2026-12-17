@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.sh text eol=lf
+scamshell text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.json5 text eol=lf
+*.yaml text eol=lf
+*.jsonl text eol=lf
+*.eml -text
+*.png binary
+*.gif binary
+*.jpg binary

@@ -4,12 +4,20 @@
 {
   agents: {
     entries: {
-      // The agent people chat with. It judges messages, follows up, and tells family.
+      // The agent people chat with. It judges messages, follows up, and tells carers.
       scamshell: {
         name: "ScamShell",
         workspace: "{{SCAMSHELL_HOME}}/workspace",
         skills: ["scam-check", "digest"],
         identity: { name: "ScamShell", emoji: "🛡️" },
+        // Run ScamShell's turns on OpenClaw's own runtime, so the tool limits below and the
+        // OpenShell sandbox always apply. (Some other runtimes, like a CLI login or Codex,
+        // run their own tools outside OpenClaw's policy.)
+        models: {
+          "openai/*": { agentRuntime: { id: "openclaw" } },
+          "anthropic/*": { agentRuntime: { id: "openclaw" } },
+          "google/*": { agentRuntime: { id: "openclaw" } },
+        },
         sandbox: {
           mode: "all",
           backend: "openshell",
@@ -31,6 +39,14 @@
         workspace: "{{SCAMSHELL_HOME}}/workspace-inbox",
         skills: ["scam-check", "inbox-sweep"],
         identity: { name: "Inbox Guard", emoji: "📬" },
+        // Run Inbox Guard's turns on OpenClaw's own runtime, so the tool limits below and the
+        // OpenShell sandbox always apply. (Some other runtimes, like a CLI login or Codex,
+        // run their own tools outside OpenClaw's policy.)
+        models: {
+          "openai/*": { agentRuntime: { id: "openclaw" } },
+          "anthropic/*": { agentRuntime: { id: "openclaw" } },
+          "google/*": { agentRuntime: { id: "openclaw" } },
+        },
         sandbox: {
           mode: "all",
           backend: "openshell",
@@ -46,10 +62,15 @@
     },
   },
 
+  messages: {
+    // Send the agent's answer straight back to the chat it came from.
+    visibleReplies: "automatic",
+  },
+
   channels: {
     telegram: {
       enabled: true,
-      // New people DM the bot and you approve them with `./scamshell family add`.
+      // New people DM the bot and get a pairing code; `./scamshell family add` approves them.
       dmPolicy: "pairing",
     },
   },
@@ -65,7 +86,9 @@
       openshell: {
         enabled: true,
         config: {
-          from: "openclaw",
+          // Built on this computer by `./scamshell setup` (openshell/sandbox/Dockerfile), so
+          // nothing is pulled from a registry and /sandbox and /agent exist.
+          from: "scamshell-sandbox:1",
           mode: "remote",
           // Outside the agent workspaces, owned by you, not writable by others.
           policy: "{{POLICY_PATH}}",

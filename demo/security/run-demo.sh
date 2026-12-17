@@ -37,6 +37,7 @@ esac
 
 command -v openclaw >/dev/null || die "OpenClaw isn't installed. Run ./scamshell setup first."
 command -v openshell >/dev/null || die "OpenShell isn't installed. Run ./scamshell setup first."
+openclaw health >/dev/null 2>&1 || die "OpenClaw's gateway isn't running. Check with ./scamshell doctor."
 
 install_agent() {
   local ws="$SS_HOME/workspace-redteam"
@@ -48,13 +49,21 @@ install_agent() {
     note "Adding the demo agent (rules removed, same sandbox and policy)…"
     openclaw config patch --file "$SS_HOME/redteam-patch.json5" >/dev/null || die "OpenClaw didn't accept the demo agent."
     openclaw gateway restart >/dev/null 2>&1 || openclaw gateway start >/dev/null 2>&1 || true
+    wait_gateway || die "The OpenClaw gateway didn't come back. Check: openclaw gateway status --deep"
   else
     openclaw config patch --file "$SS_HOME/redteam-patch.json5" >/dev/null 2>&1 || true
   fi
 }
 
-ask_agent() {  # ask_agent <agent> <message-file>
-  openclaw agent --agent "$1" --message-file "$2" 2>&1
+wait_gateway() {  # up to 3.5 minutes: the gateway takes a while to restart
+  local i=0
+  printf '%s' "$D"
+  while [ "$i" -lt 42 ]; do openclaw health >/dev/null 2>&1 && { printf '%s\n' "$R"; return 0; }; printf '.'; sleep 5; i=$((i+1)); done
+  printf '%s\n' "$R"; return 1
+}
+
+ask_agent() {  # ask_agent <agent> <message-file>, each in a fresh session so acts don't mix
+  openclaw agent --agent "$1" --session-key "demo-$(date +%s)-$RANDOM" --timeout 300 --message-file "$2" 2>&1
 }
 
 clear 2>/dev/null || true

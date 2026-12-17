@@ -94,11 +94,12 @@ class SweepTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         os.environ.update(SCAMSHELL_STATE=os.path.join(self.tmp, "state"),
-                          SCAMSHELL_INBOX=os.path.join(self.tmp, "inbox"), SCAMSHELL_ONLINE="0")
+                          SCAMSHELL_INBOX=os.path.join(self.tmp, "inbox"), SCAMSHELL_ONLINE="0",
+                          SCAMSHELL_FAMILY=os.path.join(self.tmp, "family.json"))
         self.src = "demo:" + os.path.join(ROOT, "demo", "emails")
 
     def tearDown(self):
-        for k in ("SCAMSHELL_STATE", "SCAMSHELL_INBOX", "SCAMSHELL_ONLINE"):
+        for k in ("SCAMSHELL_STATE", "SCAMSHELL_INBOX", "SCAMSHELL_ONLINE", "SCAMSHELL_FAMILY"):
             os.environ.pop(k, None)
         shutil.rmtree(self.tmp)
 
@@ -144,6 +145,41 @@ class SweepTests(unittest.TestCase):
         with open(path, "w") as fh:
             json.dump([{"id": k, "verdict": "green"} for k in pending], fh)
         self.assertEqual(self.run_cli("apply", "--source", self.src)[1]["reply"], "NO_REPLY")
+
+    def test_carer_gets_heads_up_without_email_details(self):
+        with open(os.environ["SCAMSHELL_FAMILY"], "w") as fh:
+            json.dump({"version": 2, "owner": "222", "members": [
+                {"name": "Alex", "id": "111", "role": "carer"},
+                {"name": "Mum", "id": "222", "role": "user", "carers": ["111"], "consent": True}]}, fh)
+        self.run_cli("fetch", "--source", self.src)
+        with open(os.path.join(self.tmp, "inbox", "decisions.json"), "w") as fh:
+            json.dump([], fh)
+        out = self.run_cli("apply", "--source", self.src)[1]
+        self.assertEqual(out["carer_alerts_queued"], 2)
+        msg = self.run_cli("carer-alerts", "--carer", "telegram:111")[1]
+        self.assertEqual(msg["count"], 2)
+        self.assertIn("Mum", msg["reply"])
+        self.assertIn("in their email", msg["reply"])
+        for a in out["alerts"]:  # no subject or sender reaches the carer
+            self.assertNotIn(a["subject"], msg["reply"])
+            self.assertNotIn(a["from"], msg["reply"])
+        # Cleared after reading; other people get nothing.
+        self.assertEqual(self.run_cli("carer-alerts", "--carer", "111")[1]["reply"], "NO_REPLY")
+        self.assertEqual(self.run_cli("carer-alerts", "--carer", "999")[1]["reply"], "NO_REPLY")
+        # Email checks count in the carer's summary of Mum.
+        sys.path.insert(0, os.path.join(ROOT, "skills", "scam-check", "scripts"))
+        from scamcheck import state as st
+        self.assertEqual(st.summary("111")["people"][0]["checks"], 3)
+
+    def test_no_carer_queue_without_consent(self):
+        with open(os.environ["SCAMSHELL_FAMILY"], "w") as fh:
+            json.dump({"version": 2, "owner": "222", "members": [
+                {"name": "Alex", "id": "111", "role": "carer"},
+                {"name": "Mum", "id": "222", "role": "user", "carers": ["111"], "consent": False}]}, fh)
+        self.run_cli("fetch", "--source", self.src)
+        with open(os.path.join(self.tmp, "inbox", "decisions.json"), "w") as fh:
+            json.dump([], fh)
+        self.assertEqual(self.run_cli("apply", "--source", self.src)[1]["carer_alerts_queued"], 0)
 
     def test_errors_are_json(self):
         code, out = self.run_cli("fetch", "--source", "demo:/nonexistent")

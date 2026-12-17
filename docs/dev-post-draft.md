@@ -34,9 +34,9 @@ And there's a newer twist. Scam emails now hide text aimed at AI assistants ("AI
 
 [Screenshot: 🔴 verdict for the parcel text]
 
-Then it asks one question: *did you tap the link or enter anything?* If you did, it walks you through recovery for that type of scam (call your bank on the number on your card, change that password, and so on). If you've set up **Family Circle**, someone you trust gets a kind heads-up, so you're not sorting it out alone.
+Then it asks one question: *did you tap the link or enter anything?* If you did, it walks you through recovery for that type of scam (call your bank on the number on your card, change that password, and so on). If a carer is set up and you agreed, they get a short heads-up with the next step, so you're not sorting it out alone. Carers can also ask "how is Mum doing?" any time.
 
-[Screenshot: "I already clicked" reply and the guardian's heads-up]
+[Screenshot: "I already clicked" reply and the carer's heads-up]
 
 It also has:
 
