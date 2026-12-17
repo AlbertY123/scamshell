@@ -277,16 +277,19 @@ restart_gateway() {
 }
 
 # ---------------------------------------------------------------- schedules
-automation_exists() { run_t 120 openclaw automations list 2>/dev/null | has -F "$1"; }
+SCHEDULES_SEEN=""
+automation_exists() { run_t 120 openclaw automations list </dev/null 2>/dev/null | has -F "$1"; }
 
 add_automation() {  # add_automation NAME SCHEDULE AGENT MESSAGE TO_ID
   load_settings
   local name="$1" sched="$2" agent="$3" msg="$4" to="$5"
   [ -n "$to" ] || { warn "Skipped schedule '$name': no Telegram id to send it to yet."; return 0; }
-  if automation_exists "$name"; then skip "Schedule '$name'"; return 0; fi
+  # Setup can reach the same schedule twice in one run (once through ./scamshell gmail): say it once.
+  case "$SCHEDULES_SEEN" in *"|$name|"*) return 0 ;; esac
+  if automation_exists "$name"; then SCHEDULES_SEEN="$SCHEDULES_SEEN|$name|"; skip "Schedule '$name'"; return 0; fi
   if run_t 120 openclaw automations create "$sched" "$msg" --name "$name" --agent "$agent" \
-       --tz "${SCAMSHELL_TZ:-UTC}" --announce --channel telegram --to "telegram:$to" >"$LOG/automation.log" 2>&1; then
-    ok "Schedule '$name' added"
+       --tz "${SCAMSHELL_TZ:-UTC}" --announce --channel telegram --to "telegram:$to" </dev/null >"$LOG/automation.log" 2>&1; then
+    SCHEDULES_SEEN="$SCHEDULES_SEEN|$name|"; ok "Schedule '$name' added"
   else
     warn "Couldn't add schedule '$name'."; show_log "$LOG/automation.log" 5
     hint "Add it by hand: openclaw automations create \"$sched\" \"$msg\" --name \"$name\" --agent $agent --announce --channel telegram --to telegram:$to"
@@ -299,10 +302,11 @@ carer_schedules() {
   local owner c name
   owner="$(family_field owner)"
   [ -n "$owner" ] || return 0
-  family_carers_of "$owner" | while IFS='|' read -r c name; do
+  # Not a pipe: add_automation has to run in this shell so it remembers what it already did.
+  while IFS='|' read -r c name; do
     [ -n "$c" ] || continue
     add_automation "ScamShell carer alerts for $name" "*/30 * * * *" inbox_guard "carer alerts for $c" "$c"
-  done
+  done < <(family_carers_of "$owner")
 }
 
 family_field() { "$PY" -c 'import json,sys
@@ -637,7 +641,7 @@ key_providers_json() {  # the providers both agents' sandboxes get, as a JSON li
 
 setup_providers() {  # profiles in, old keys moved out of settings.env
   have openshell && openshell_up || { warn "OpenShell isn't answering, so the key providers weren't set up."; return 1; }
-  if install_profiles; then ok "ScamShell's credential profiles are in OpenShell (Gmail, Safe Browsing, URLhaus)"
+  if install_profiles; then ok "ScamShell's credential profiles are in OpenShell (Gmail, Safe Browsing, URLhaus, and the demo key)"
   else bad "OpenShell didn't accept ScamShell's credential profiles."; show_log "$LOG/profiles.log" 10; return 1; fi
   migrate_keys
 }

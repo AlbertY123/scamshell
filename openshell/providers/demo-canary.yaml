@@ -1,0 +1,34 @@
+# OpenShell provider profile: a harmless demo key, used only by `./scamshell demo`.
+#
+# What this is for, in plain words:
+#   - The demo makes up a random fake key (it unlocks nothing) and hands it to OpenShell as
+#     this provider, attached to the demo agent's sandbox only. The agent then prints the
+#     key it was given and sees an OpenShell placeholder, not the value the demo made up.
+#   - The key is bound to one address the probe never asks for: a GET of one made-up path on
+#     rdap.org. When the agent sends its placeholder anywhere else, even to an RDAP server
+#     its policy lets it visit, OpenShell refuses the request itself with
+#     403 credential_endpoint_mismatch and logs it. That is the same protection the Gmail,
+#     Safe Browsing and URLhaus keys get, shown with a key that is safe to put on screen.
+#   - `./scamshell demo --remove` detaches and deletes the provider.
+id: scamshell-demo-canary
+display_name: ScamShell demo key (harmless)
+description: A made-up key for ScamShell's security demo. It unlocks nothing and is bound to one unused address.
+category: data
+credentials:
+  - name: demo_key
+    description: Random fake key made by ./scamshell demo
+    env_vars: [SCAMSHELL_DEMO_KEY]
+    required: true
+    auth_style: header
+    header_name: x-scamshell-demo-key
+endpoints:
+  - host: rdap.org
+    port: 443
+    path: /domain/scamshell-demo-key.invalid
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: "/domain/scamshell-demo-key.invalid" }
+binaries:
+  - /usr/bin/python3
+  - /usr/bin/python3.13

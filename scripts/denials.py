@@ -19,12 +19,15 @@ import re
 import subprocess
 import sys
 
-DENY_WORDS = re.compile(r"policy[_ ]denied|\bdenied\b|\bdeny\b|\bblocked\b|\brejected\b", re.I)
+DENY_WORDS = re.compile(r"policy[_ ]denied|\bdenied\b|\bdeny\b|\bblocked\b|\brejected\b|credential_endpoint_mismatch", re.I)
+# OpenShell's proxy found a credential placeholder on its way somewhere its key isn't bound to.
+MISMATCH = re.compile(r"credential_endpoint_mismatch", re.I)
 METHOD = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|CONNECT)\b")
 URL = re.compile(r"https?://([A-Za-z0-9.-]+)(:\d+)?(/[^\s\"']*)?")
 HOST_KV = re.compile(r"\b(?:host|dest(?:ination)?|sni|authority)[=:\"\s]+\"?([A-Za-z0-9.-]+\.[A-Za-z]{2,})", re.I)
 PATH_KV = re.compile(r"\b(?:path|uri)[=:\"\s]+\"?(/[^\s\"',}]*)", re.I)
 BIN_KV = re.compile(r"\b(?:binary|exe|process|comm|program)[=:\"\s]+\"?([^\s\"',}]+)", re.I)
+HOST_PORT = re.compile(r"\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}):\d{2,5}\b")
 FILE_KV = re.compile(r"\b(?:file|filename|target)[=:\"\s]+\"?(/[^\s\"',}]+)", re.I)
 
 FRIENDLY = [
@@ -81,18 +84,22 @@ def parse_line(line: str) -> dict | None:
     if m:
         ev["host"] = ev["host"] or m.group(1)
         ev["path"] = ev["path"] or m.group(3)
-    for key, rx in (("host", HOST_KV), ("path", PATH_KV), ("binary", BIN_KV), ("file", FILE_KV)):
+    for key, rx in (("host", HOST_KV), ("path", PATH_KV), ("binary", BIN_KV), ("file", FILE_KV), ("host", HOST_PORT)):
         if not ev[key]:
             m = rx.search(text)
             ev[key] = m.group(1) if m else None
     if not any(ev.values()):
         return {"unplaced": True, "raw": text}
     ev["raw"] = text
+    ev["mismatch"] = bool(MISMATCH.search(text))
     return ev
 
 
 def describe(ev: dict) -> str:
     path = ev.get("path") or ""
+    if ev.get("mismatch"):
+        where = ev.get("host") or "an address"
+        return f"🔑 tried to send a key to {where}, which that key isn't for: OpenShell only had a placeholder, and refused it"
     for rx, words in FRIENDLY:
         if rx.search(path):
             what = f"tried to {words}"
@@ -166,7 +173,10 @@ def main() -> int:
         print(describe(ev))
         if a.raw:
             print("    " + ev["raw"][:300])
-    print(f"\n{len(events)} different attempts blocked by the policy.")
+    keys = sum(bool(ev.get("mismatch")) for ev in events)
+    n = len(events)
+    print(f"\n{n} different attempt{'s' if n != 1 else ''} blocked by OpenShell"
+          + (f", {keys} of them a key sent somewhere it isn't bound to." if keys else "."))
     if unplaced:
         print(f"{unplaced} other deny lines didn't name a target. Use --raw to see them.")
     return 0

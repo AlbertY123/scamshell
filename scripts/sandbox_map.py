@@ -34,6 +34,7 @@ PROVIDERS = {
     "scamshell-gmail": "Gmail, read and label only",
     "scamshell-safe-browsing": "Google Safe Browsing key",
     "scamshell-urlhaus": "URLhaus key",
+    "scamshell-demo-canary": "the demo's made-up key (./scamshell demo)",
 }
 HOST_RE = re.compile(r"""["']?host["']?\s*[:=]\s*["']?([A-Za-z0-9.\-]+)""")
 
