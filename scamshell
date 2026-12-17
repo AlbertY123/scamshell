@@ -549,18 +549,38 @@ remove_setting() {  # remove_setting KEY
   mv "$SETTINGS.tmp" "$SETTINGS"; chmod 600 "$SETTINGS"
 }
 
-install_profiles() {  # import ScamShell's provider profiles into OpenShell, or update them
-  local f id rc=0
+file_sum() { "$PY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+
+install_profiles() {  # put ScamShell's provider profiles into OpenShell; safe to run again and again
+  # A profile that's already there is fine. OpenShell only takes an update that carries the
+  # profile's current resource_version, so an update exports the profile first to get it.
+  local f id sumf sum exp upd rc=0
   : >"$LOG/profiles.log"
+  mkdir -p "$CFG_DIR/profiles" 2>/dev/null && chmod 700 "$CFG_DIR" 2>/dev/null
   for f in "$PROFILE_DIR"/*.yaml; do
     [ -f "$f" ] || { echo "No profiles in $PROFILE_DIR" >>"$LOG/profiles.log"; return 1; }
     id="$(sed -n 's/^id:[[:space:]]*//p' "$f" | head -1)"
-    if run_t 60 openshell profile export "$id" >/dev/null 2>&1; then
-      run_t 60 openshell profile update "$id" -f "$f" >>"$LOG/profiles.log" 2>&1 \
-        || run_t 60 openshell profile update -f "$f" >>"$LOG/profiles.log" 2>&1 || rc=1
+    sumf="$CFG_DIR/profiles/$id.sha256"; sum="$(file_sum "$f" 2>/dev/null || true)"
+    exp="$LOG/profile-$id.export.json"; upd="$LOG/profile-$id.update.yaml"
+    if ! run_t 60 openshell profile export "$id" -o json >"$exp" 2>>"$LOG/profiles.log"; then
+      echo "== $id: not in OpenShell yet, importing" >>"$LOG/profiles.log"
+      if run_t 60 openshell profile import -f "$f" >>"$LOG/profiles.log" 2>&1; then
+        [ -n "$sum" ] && echo "$sum" >"$sumf"
+      else rc=1; fi
+    elif [ -n "$sum" ] && [ -f "$sumf" ] && [ "$(cat "$sumf")" = "$sum" ]; then
+      echo "== $id: already in OpenShell and unchanged" >>"$LOG/profiles.log"
+    elif "$PY" "$REPO/scripts/profile_update_file.py" "$exp" "$f" "$upd" 2>>"$LOG/profiles.log" \
+         && run_t 60 openshell profile update --file "$upd" "$id" >>"$LOG/profiles.log" 2>&1; then
+      echo "== $id: updated" >>"$LOG/profiles.log"
+      [ -n "$sum" ] && echo "$sum" >"$sumf"
+    elif [ -f "$sumf" ]; then
+      # ScamShell's profile changed since it was last put in, and OpenShell refused the new one.
+      echo "== $id: OpenShell refused the updated profile" >>"$LOG/profiles.log"; rc=1
     else
-      run_t 60 openshell profile import -f "$f" >>"$LOG/profiles.log" 2>&1 || rc=1
+      # Put in by an earlier ScamShell that didn't keep a record. Keep the one that's there.
+      echo "== $id: already in OpenShell; keeping that copy" >>"$LOG/profiles.log"
     fi
+    rm -f "$upd"
   done
   return "$rc"
 }
