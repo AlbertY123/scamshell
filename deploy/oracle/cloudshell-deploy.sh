@@ -10,7 +10,7 @@
 #   - a network (VCN, public subnet, internet gateway) that allows only SSH in
 #   - one Ampere A1 VM (VM.Standard.A1.Flex, 2 OCPUs, 12 GB, Ubuntu 24.04) in your
 #     home region, which is inside Oracle's Always Free limits
-#   - an SSH key kept in Cloud Shell (~/.ssh/scamshell_ed25519), so you can get back
+#   - an SSH key kept in Cloud Shell (~/.ssh/scamshell_rsa), so you can get back
 #     in from the Oracle console at any time with:  ssh scamshell
 # Then it copies ScamShell to the VM and installs Docker, NVIDIA OpenShell and OpenClaw
 # there. It never asks for or stores your model key or Telegram token: you enter those
@@ -27,7 +27,7 @@ SHAPE=VM.Standard.A1.Flex
 TENANCY="${OCI_TENANCY:-}"
 [ -n "$TENANCY" ] || { echo "Run this in Oracle Cloud Shell (OCI_TENANCY isn't set)." >&2; exit 1; }
 COMP="${OCI_COMPARTMENT:-$TENANCY}"
-KEY="$HOME/.ssh/scamshell_ed25519"
+KEY="$HOME/.ssh/scamshell_rsa"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 
 B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; N=$'\033[0m'
@@ -42,7 +42,7 @@ fi
 
 step "SSH key (kept in Cloud Shell)"
 mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
-[ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "scamshell-cloudshell" -f "$KEY"
+[ -f "$KEY" ] || ssh-keygen -q -t rsa -b 4096 -N "" -C "scamshell-cloudshell" -f "$KEY"
 ok "$KEY"
 
 step "Network (only SSH allowed in)"
