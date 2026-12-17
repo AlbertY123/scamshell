@@ -38,8 +38,8 @@ ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 note() { printf '  %s\n' "$*"; }
 val()  { local v; v="$("$@" 2>/dev/null || true)"; [ "$v" = null ] && v=""; printf '%s' "$v"; }
 
-if [ "$OCPUS" -gt 4 ] || [ "$MEM" -gt 24 ]; then
-  echo "Always Free covers at most 4 OCPUs and 24 GB of Ampere A1 in total. Lower SCAMSHELL_OCPUS or SCAMSHELL_MEM_GB." >&2; exit 1
+if [ "$OCPUS" -gt 2 ] || [ "$MEM" -gt 12 ]; then
+  echo "Always Free covers at most 2 OCPUs and 12 GB of Ampere A1 in total. Lower SCAMSHELL_OCPUS or SCAMSHELL_MEM_GB." >&2; exit 1
 fi
 
 step "SSH key (kept in Cloud Shell)"

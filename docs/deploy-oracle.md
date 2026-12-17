@@ -11,7 +11,28 @@ Use this if your own computer can't run OpenShell (Windows without a working WSL
 **Two things to know first**
 
 - Oracle can reclaim an Always Free instance it decides is idle: over 7 days, CPU (95th percentile), network and memory all under 20%. A quiet ScamShell can look idle. Check Oracle's page above for the current rule, and keep a copy of your settings (see "Back up" below) so you can rebuild in minutes.
-- Free Arm capacity sometimes runs out in a region. If creating the instance fails with an "out of capacity" message, try again later or pick another availability domain.
+- Free Arm capacity often runs out in a region. If creating the instance fails with an "out of capacity" message, try again later, or let the one-command deploy below keep retrying for you.
+
+## Fastest way: one command in Oracle Cloud Shell
+
+Oracle's browser terminal already knows your account, so it can build everything for you: a network that only lets SSH in, a free Arm VM with Ubuntu 24.04, Docker, OpenShell and OpenClaw.
+
+1. Sign in to the Oracle console and open **Developer tools → Cloud Shell** (the `>_` icon at the top).
+2. Paste:
+
+```bash
+git clone https://github.com/AlbertY123/scamshell.git && cd scamshell && bash deploy/oracle/cloudshell-deploy.sh
+```
+
+If Oracle says it has no free Arm capacity, keep it retrying (and use the smaller size, which fits more often):
+
+```bash
+SCAMSHELL_OCPUS=1 SCAMSHELL_MEM_GB=6 SCAMSHELL_RETRY_MINUTES=180 bash deploy/oracle/cloudshell-deploy.sh
+```
+
+3. When it finishes, get in any time from Cloud Shell with `ssh scamshell`, then run `cd ~/scamshell && ./scamshell setup` to add your model key and Telegram bot token. The script never asks for or stores either.
+
+The script only ever asks for Always Free sizes. The manual steps below do the same thing by hand.
 
 ## 1. Create the instance
 
