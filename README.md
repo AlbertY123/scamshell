@@ -22,7 +22,7 @@ ScamShell:  🔴 Likely scam · fake parcel fee
 
             ✋ Don't tap the link or reply.
             ❓ Did you tap the link or enter any details?
-            📣 Report it: scamwatch.gov.au
+            📣 Report it to Scamwatch: https://www.scamwatch.gov.au/report-a-scam
 
 You:        yes I put my card in 😬
 
@@ -33,6 +33,11 @@ ScamShell:  That's OK, you spotted it fast. Do these now:
             🛡️ I've let Alex know, so you're not sorting this out alone.
 ```
 
+It answers in the language the message is written in. Forward a Chinese parcel-fee text and the
+whole verdict comes back in Chinese (Simplified or Traditional, matching the text), with a link to
+Scamwatch's scam information in that language. Korean, Vietnamese, Arabic, Hindi, Japanese and
+more work the same way.
+
 ## Try it in 30 seconds
 
 Python 3.10+ is all you need for this part. No AI key, no setup.
@@ -41,6 +46,7 @@ Python 3.10+ is all you need for this part. No AI key, no setup.
 git clone https://github.com/AlbertY123/scamshell.git && cd scamshell
 ./scamshell try "Hi Mum, I dropped my phone, this is my new number. Can you send \$600 for rent today?"
 ./scamshell try --eml demo/emails/poisoned-parcel.eml     # an email with hidden orders for AI
+./scamshell try "$(cat demo/samples/parcel-fee-zh.txt)"            # the same scam in Chinese
 ```
 
 ## Set it up for real (about 15 minutes)

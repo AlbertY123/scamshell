@@ -63,12 +63,18 @@ run_t() {  # run_t SECONDS command...  (runs without a limit if no timeout tool 
 NONINTERACTIVE="${SCAMSHELL_NONINTERACTIVE:-0}"
 interactive() { [ "$NONINTERACTIVE" != 1 ] && { : </dev/tty; } 2>/dev/null; }
 
+drain_keys() {  # drop keys pressed before a question showed, so a stray Enter can't answer it
+  while IFS= read -r -s -t 0.1 -n 4096 _ </dev/tty 2>/dev/null; do :; done
+  return 0
+}
+
 ask() {  # ask "Question" default -> echoes answer
   local q="$1" def="${2:-}" ans=""
   if ! interactive; then
     printf '  %s %s(no keyboard: using "%s")%s\n' "$q" "$D" "$def" "$N" >&2
     printf '%s' "$def"; return 0
   fi
+  drain_keys
   if [ -n "$def" ]; then printf '  %s %s[%s]%s ' "$q" "$D" "$def" "$N" >&2; else printf '  %s ' "$q" >&2; fi
   IFS= read -r ans </dev/tty || ans=""
   printf '%s' "${ans:-$def}"
@@ -76,6 +82,7 @@ ask() {  # ask "Question" default -> echoes answer
 ask_secret() {
   local q="$1" ans=""
   if ! interactive; then printf '  %s %s(no keyboard: skipped)%s\n' "$q" "$D" "$N" >&2; return 0; fi
+  drain_keys
   printf '  %s ' "$q" >&2
   IFS= read -rs ans </dev/tty || ans=""
   printf '\n' >&2
@@ -1068,20 +1075,39 @@ setup_telegram() {
 }
 
 # ---------------------------------------------------------------- pairing people
-# pair_person "who" -> prints their Telegram user id on stdout (everything else goes to stderr).
+looks_like_user_id() {  # Telegram user ids are digits; pairing codes are 8 characters with no 0 or 1
+  case "$1" in ""|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -ne 8 ] || case "$1" in *[01]*) return 0 ;; *) return 1 ;; esac
+}
+
+# pair_person "who" [KNOWN_ID] -> prints their Telegram user id on stdout (everything else to stderr).
+# KNOWN_ID is an id an earlier run saved: the bot already knows them, so no pairing code is needed.
 pair_person() {
-  local who="$1" bot code id raw
+  local who="$1" known="${2:-}" bot code id raw
+  case "$known" in ""|*[!0-9]*) known="" ;; esac
+  if [ -n "$known" ]; then
+    say "  Already paired: ${B}$who${N} Telegram (user id $known)." >&2
+    code="$(ask "Press Enter to keep it, or type a new pairing code:" "")"
+    code="$(printf '%s' "$code" | tr -d '[:space:]')"
+    if [ -z "$code" ] || [ "$code" = "$known" ]; then printf '%s' "$known"; return 0; fi
+    if looks_like_user_id "$code"; then printf '%s' "$code"; return 0; fi
+    PAIR_FIRST_CODE="$code"
+  fi
   bot="$(bot_name)"
-  {
+  [ -n "${PAIR_FIRST_CODE:-}" ] || {
     if [ -n "$bot" ]; then say "  On ${B}$who${N} phone, open ${B}https://t.me/$bot${N} and send it ${B}hi${N}."
     else say "  On ${B}$who${N} phone, open your bot in Telegram and send it ${B}hi${N}."; fi
-    say "  The bot answers with an 8-letter ${B}pairing code${N}."
+    say "  The bot answers with an 8-character ${B}pairing code${N}."
   } >&2
   while :; do
-    code="$(ask "Pairing code (Enter if the bot already knows them):")"
+    if [ -n "${PAIR_FIRST_CODE:-}" ]; then code="$PAIR_FIRST_CODE"; PAIR_FIRST_CODE=""
+    else code="$(ask "Pairing code, or their Telegram user id if the bot already knows them:")"; fi
     code="$(printf '%s' "$code" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+    code="${code#TELEGRAM:}"
     if [ -z "$code" ]; then
       id="$(ask "Then type their Telegram user id (numbers only):")"
+    elif looks_like_user_id "$code"; then
+      id="$code"  # they typed their user id here, not a pairing code
     else
       raw="$(run_t 120 openclaw pairing list telegram --json 2>/dev/null || true)"
       id="$(printf '%s' "$raw" | "$PY" "$REPO/scripts/family.py" pairing-id --code "$code" 2>/dev/null || true)"
@@ -1131,7 +1157,7 @@ setup_people() {
       save_setting SCAMSHELL_MODE carer
       say ""; say "  ${B}First, you (the carer).${N}"
       myname="$(ask "Your first name:" "")"; myname="${myname:-Carer}"
-      me="$(pair_person "your")"
+      me="$(pair_person "your" "${SETUP_ID:-}")"
       family_py add --name "$myname" --id "$me" --role carer >/dev/null
       save_setting SETUP_ID "$me"
       say ""; say "  ${B}Now the person you look after.${N}"
@@ -1149,7 +1175,7 @@ setup_people() {
     *)
       save_setting SCAMSHELL_MODE self
       myname="$(ask "Your first name:" "")"; myname="${myname:-Me}"
-      me="$(pair_person "your")"
+      me="$(pair_person "your" "${SETUP_ID:-}")"
       family_py add --name "$myname" --id "$me" --role user >/dev/null
       family_py owner --id "$me" >/dev/null
       save_setting SETUP_ID "$me"; save_setting INBOX_OWNER_ID "$me"
@@ -1347,7 +1373,9 @@ gmail_client() {  # makes sure CLIENT_FILE holds a Desktop app client
   open_page "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
   ask "Press Enter when it says the API is enabled" "" >/dev/null
   say "  ${B}3 of 4${N}  Press ${B}Get started${N}: app name ${B}ScamShell${N}, your email, audience ${B}External${N}, your email again, ${B}Create${N}."
-  say "         Then open ${B}Audience${N} and press ${B}Publish app${N}. (Without that, Google ends the sign-in every 7 days.)"
+  say "         Then open ${B}Audience${N}. Under ${B}Test users${N}, press ${B}Add users${N}, add your own Gmail address, ${B}Save${N}."
+  say "         (Without that, Google blocks the sign-in with \"access_denied\".) Then press ${B}Publish app${N}"
+  say "         on the same page, so Google doesn't end the sign-in every 7 days."
   open_page "https://console.cloud.google.com/auth/overview"
   ask "Press Enter when that's done" "" >/dev/null
   say "  ${B}4 of 4${N}  Press ${B}Create client${N}, type ${B}Desktop app${N}, name ${B}ScamShell${N}, ${B}Create${N}, then ${B}Download JSON${N}."

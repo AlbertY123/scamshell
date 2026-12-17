@@ -132,6 +132,10 @@ def main() -> int:
     res = _Catcher.result
     if res.get("state") != state or "code" not in res:
         print("❌ Sign-in didn't complete:", res.get("error", "timed out"))
+        print("   If Google showed \"Access blocked\" or \"Error 403: access_denied\", your app is in Testing\n"
+              "   and your address isn't a test user yet. In Google Cloud, with the scamshell project picked,\n"
+              "   open Google Auth Platform, then Audience: under Test users press Add users, add your\n"
+              "   Gmail address and Save. Then run ./scamshell gmail again.")
         return 1
 
     body = urllib.parse.urlencode({

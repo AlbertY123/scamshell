@@ -82,7 +82,9 @@ RULES: tuple[Rule, ...] = (
         "urgency", "medium",
         "It pushes you to act fast. Scammers use deadlines so you don't stop and check.",
         (r"\b(within|in the next|before)\s+\d{1,3}\s*(hours?|hrs?|minutes?|mins?|days?)\b",
-         r"\b(immediately|urgent(?:ly)?|right away|asap|final (?:notice|warning|reminder)|last (?:chance|warning|notice)|act now|today only|expires? (?:today|tonight|soon)|expires? in \d+\s*(?:hours?|hrs?|minutes?|days?))\b"),
+         r"\b(immediately|urgent(?:ly)?|right away|asap|final (?:notice|warning|reminder)|last (?:chance|warning|notice)|act now|today only|expires? (?:today|tonight|soon)|expires? in \d+\s*(?:hours?|hrs?|minutes?|days?))\b",
+         # Chinese: "within N hours/minutes", "immediately", "as soon as possible"
+         r"\d{1,3}\s*(?:小时|小時|分钟|分鐘)内|立即|立刻|马上|馬上|尽快|盡快"),
     ),
     Rule(
         "threat", "medium",
@@ -96,7 +98,10 @@ RULES: tuple[Rule, ...] = (
         "parcel_fee", "high",
         "It says a parcel is held and asks for a small fee or address update. Delivery companies don't text asking for payment.",
         (r"\b(parcel|package|delivery|shipment|item|consignment)\b.{0,80}\b(held|on hold|unable to deliver|couldn'?t be delivered|could not be delivered|failed|incomplete address|address (?:is )?incomplete|returned|redelivery|re-delivery|customs)\b",
-         r"\b(redelivery|re-delivery|customs|shipping|delivery|handling)\s+(fee|charge|payment)\b"),
+         r"\b(redelivery|re-delivery|customs|shipping|delivery|handling)\s+(fee|charge|payment)\b",
+         # Chinese: parcel held / can't be delivered, and a redelivery or handling fee
+         r"(?:包裹|快递|快遞|邮件|郵件|货件|貨件).{0,40}(?:无法投递|無法投遞|无法派送|無法派送|地址不完整|暂扣|暫扣|滞留|滯留|退回|海关|海關)",
+         r"(?:重新派送|派送|投递|投遞|运|運|清关|清關|手续|手續)费|(?:重新派送|派送|投遞|運|清關|手續)費"),
         "parcel-fee",
     ),
     Rule(

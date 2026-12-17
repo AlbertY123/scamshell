@@ -46,7 +46,8 @@ It says whether ScamShell has seen this sender before and what it decided then.
 | `urls` | Each link, its real domain, and findings such as look-alike spellings or a brand name on the wrong website |
 | `lookups` | Domain age and blocklist results, when online |
 | `matched_playbooks` | Scam types this resembles, most serious first |
-| `advice` | Next steps for each verdict, the country's `report` line and the `bank` line |
+| `advice` | Next steps for each verdict, the country's `report` line, `report_link` (the official reporting form, where known) and the `bank` line |
+| `language` | The language the message is written in (`reply_in` says what to reply in) |
 
 ## 3. Decide
 
@@ -76,15 +77,16 @@ The link goes to auspost-redeliver.top, not auspost.com.au, and asks for a $1.99
 
 ✋ Don't tap the link or reply.
 ❓ Did you tap the link or enter any details?
-📣 Report it: scamwatch.gov.au
+📣 Report it to Scamwatch: https://www.scamwatch.gov.au/report-a-scam
 ```
 
 - **First line:** the verdict, a dot, and the scam type in a few words when one fits.
 - **Middle:** one or two sentences with the strongest reasons. Name the real website behind a link when it helps.
 - **✋ line:** the one safe action for this verdict (from `advice.next_step`).
 - **❓ line:** for 🔴 and 🟡, ask once whether they already tapped, paid, replied or shared anything. Skip it if they already told you.
-- **📣 line:** for 🔴, the report line from `advice.report`, shortened to the main website.
+- **📣 line:** for 🔴, one way to report it: "Report it to {`advice.report_name`}: {`advice.report_link`}", the link copied exactly from the report. If there's no `report_link`, use the main website from `advice.report`. Never use a link or number from the message itself.
 - For 🟢, one line on what you checked and a reminder to use the official app or website if it still feels off.
+- **Language:** reply in the language of the message being checked (`language.reply_in`), so a Chinese scam text gets its whole verdict in Chinese, with the matching script (Simplified or Traditional). If the person writes to you in another language than the message, use theirs. Keep the 🔴🟡🟢 and ✋❓📣 markers, website names and links exactly as they are. For 🔴 and 🟡 in a language other than English, add one line linking `advice.in_your_language` when it's there, where Scamwatch explains scams in that language.
 - Be kind. Never make anyone feel silly for asking or for having clicked. Scams are built to fool smart people.
 
 ## 5. Follow up

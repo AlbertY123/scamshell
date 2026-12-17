@@ -17,7 +17,9 @@ a private copy, and opens Google's sign-in. You approve, and you're done.
 1. **Make a project** named `scamshell`.
 2. **Enable the Gmail API** for it.
 3. **Set up the sign-in screen**: app name `ScamShell`, your email, audience **External**. Then
-   on **Audience**, press **Publish app**. Without that, Google keeps the app in Testing and ends
+   on **Audience**, under **Test users**, press **Add users** and add your own Gmail address.
+   Without that, Google blocks the sign-in with "Access blocked … Error 403: access_denied". Then
+   press **Publish app** on the same page. Without that, Google keeps the app in Testing and ends
    its sign-ins every 7 days. Google then shows a "Google hasn't verified this app" screen when you
    sign in; that's expected for an app only you use. Press **Advanced**, then **Go to ScamShell**.
 4. **Create a client** of type **Desktop app** and press **Download JSON**.

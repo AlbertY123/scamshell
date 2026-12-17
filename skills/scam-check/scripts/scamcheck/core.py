@@ -5,6 +5,7 @@ import re
 from dataclasses import asdict
 
 from . import advice as _advice
+from .language import detect as _detect_language
 from .domains import analyse_url
 from .emailcheck import email_findings, parse_email
 from .extract import extract
@@ -116,6 +117,7 @@ def _finish(kind: str, text_for_brands: str, signals: list[dict], ex, country: s
             "if_clicked": _advice.CLICKED["red"],
             **adv,
         },
+        "language": _detect_language(text_for_brands),
         "lookups": lookups if lookups is not None else ("skipped (offline)" if not online else "no links"),
         "note": ("This is evidence, not a verdict. Read the message, weigh these findings and decide. "
                  "rule_hint is what the rules alone say. If verdict_floor is red, the final verdict must be red."),

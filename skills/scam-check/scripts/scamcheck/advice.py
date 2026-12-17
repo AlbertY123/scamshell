@@ -8,6 +8,11 @@ from __future__ import annotations
 ADVICE: dict[str, dict] = {
     "AU": {
         "report": "Report it at scamwatch.gov.au. If you lost money or shared details, contact your bank straight away, then IDCARE (idcare.org) for free support.",
+        # Checked against scamwatch.gov.au on 2026-12-17: the official form, and the page with
+        # scam information in 21 other languages (Chinese, Vietnamese, Arabic, Korean, Hindi and more).
+        "report_link": "https://www.scamwatch.gov.au/report-a-scam",
+        "report_name": "Scamwatch",
+        "in_your_language": "https://www.scamwatch.gov.au/stop-check-protect/in-your-language",
         "bank": "Call your bank on the number on the back of your card or in its official app.",
     },
     "US": {

@@ -17,7 +17,7 @@ Round 1's build winners all showed the agent working in screenshots, and only on
 | Time | On screen | Voiceover (say it in your own words) |
 |---|---|---|
 | **0:00–0:15** Hook | Phone lock screen. A text arrives: "Your parcel is on hold. Pay $1.99 redelivery fee." | "Fake parcel texts peak in the weeks before Christmas. Most people who get one have nobody to ask. So I built someone to ask." |
-| **0:15–0:45** Forward to check | Long-press the text, share it to ScamShell in Telegram. The 🔴 reply appears: the reason, "don't tap the link", "did you tap it?". Then forward the real delivery text: 🟢. | "You forward it, and ScamShell answers in plain words. Red, amber or green, why, and the one safe next step. Real messages get a green." |
+| **0:15–0:45** Forward to check | Long-press the text, share it to ScamShell in Telegram. The 🔴 reply appears: the reason, "don't tap the link", "did you tap it?" and the Scamwatch report link. Forward the same scam in Chinese: the whole verdict comes back in Chinese. Then forward the real delivery text: 🟢. | "You forward it, and ScamShell answers in plain words. Red, amber or green, why, the one safe next step, and where to report it. It answers in the language the scam is written in, because lots of parents here read Chinese or Vietnamese first. Real messages get a green." |
 | **0:45–1:05** "I already clicked" | Reply "yes I put my card in". Recovery steps appear. Cut to the carer's phone: the carer alert. | "If you did tap it, it doesn't lecture you. It walks you through what to do, and lets someone in your family know so you're not on your own." |
 | **1:05–1:20** Inbox Guard | Gmail on the laptop. The poisoned parcel email sits in the inbox. At the next sweep (every 15 minutes; send it a few minutes before you film), it gets the `ScamShell/🔴 Likely scam` label, and the phone buzzes. | "It also watches your Gmail. It can read and label, and nothing else. It can't send, forward or delete a thing." |
 | **1:20–1:40** Who holds the keys | Act 4's sandbox map (`python3 scripts/sandbox_map.py`): three sandboxes, what each can reach, "Keys, as OpenShell placeholders only", and "Gmail: no route at all" for the chat agent. | "Here's the part I care most about. Each agent lives in its own NVIDIA OpenShell sandbox, and none of them holds a real key. OpenShell keeps the keys and adds each one only on the way to its own service. The agent strangers can message can't even reach Gmail." |
@@ -27,13 +27,14 @@ Round 1's build winners all showed the agent working in screenshots, and only on
 
 ## Screenshots to take for the post
 
-1. The 🔴 Telegram verdict for the parcel text.
-2. The 🟢 verdict for the real delivery text.
-3. The "I already clicked" recovery reply and the carer's heads-up, side by side.
-4. Gmail with the `ScamShell/🔴 Likely scam` label on the poisoned email.
-5. `./scamshell try --eml demo/emails/poisoned-parcel.eml` in the terminal (no setup needed).
-6. Act 2 of the demo: the 🚫 BLOCKED table.
-7. Act 4 of the demo: the sandbox map and the denial log.
-8. `./scamshell doctor` all green.
+1. The 🔴 Telegram verdict for the parcel text, with the Scamwatch report link.
+2. The same scam in Chinese, with its verdict in Chinese.
+3. The 🟢 verdict for the real delivery text.
+4. The "I already clicked" recovery reply and the carer's heads-up, side by side.
+5. Gmail with the `ScamShell/🔴 Likely scam` label on the poisoned email.
+6. `./scamshell try --eml demo/emails/poisoned-parcel.eml` in the terminal (no setup needed).
+7. Act 2 of the demo: the 🚫 BLOCKED table.
+8. Act 4 of the demo: the sandbox map and the denial log.
+9. `./scamshell doctor` all green.
 
 Save GIFs as `docs/media/telegram-check.gif`, `docs/media/setup.gif` and `docs/media/security-demo.gif` and the README picks them up (uncomment the lines marked `GIF:`).

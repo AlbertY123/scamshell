@@ -68,6 +68,14 @@ def card(rep: dict) -> str:
     if rep["matched_playbooks"]:
         lines.append("")
         lines.append(paint("Looks like: ", "bold") + ", ".join(p.replace("-", " ") for p in rep["matched_playbooks"]))
+    lang = rep.get("language") or {}
+    if lang.get("code") not in (None, "latin"):
+        lines.append("")
+        lines.append(paint("Written in: ", "bold") + f"{lang['name']}. In chat, ScamShell replies in {lang['native'] or lang['name']}.")
+    adv = rep.get("advice") or {}
+    if hint == "red" and adv.get("report_link"):
+        lines.append("")
+        lines.append(paint("📣 Report it to " + adv.get("report_name", "the official service") + ": ", "bold") + adv["report_link"])
     lines.append("")
     lines.append(paint("This is the evidence. In chat, the ScamShell agent reads it with the message and makes the call.", "dim"))
     top = "╭─ " + paint("🛡️  ScamShell", "bold") + " " + "─" * (width - 16)

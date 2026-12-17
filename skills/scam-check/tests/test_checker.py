@@ -328,3 +328,67 @@ class FloorPrecisionTests(unittest.TestCase):
     def test_real_safe_account_request_still_forces_red(self):
         rep = check_text("Because fraudsters accessed your account, move your money to a safe account today.")
         self.assertEqual(rep["verdict_floor"], "red")
+
+
+ROOT_DEMO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "demo", "samples")
+
+
+class LanguageAndReportingTests(unittest.TestCase):
+    """Replies in the sender's language, and the Scamwatch form after a red verdict."""
+
+    def setUp(self):
+        from scamcheck.language import detect
+        self.detect = detect
+
+    def test_chinese_simplified_and_traditional(self):
+        self.assertEqual(self.detect("您的包裹无法投递，请点击链接支付运费")["name"], "Chinese (Simplified)")
+        self.assertEqual(self.detect("您的包裹無法投遞，請點擊鏈接支付運費")["name"], "Chinese (Traditional)")
+
+    def test_chinese_parcel_scam_scores_like_the_english_one(self):
+        with open(os.path.join(ROOT_DEMO, "parcel-fee-zh.txt"), encoding="utf-8") as fh:
+            r = check_text(fh.read(), country="AU")
+        self.assertIn("parcel_fee", ids(r))
+        self.assertIn("urgency", ids(r))
+        self.assertEqual(r["rule_hint"], "red")
+        # an ordinary Chinese delivery notice with no fee and no link stays calm
+        calm = check_text("您的包裹已送达，放在前门。祝您愉快！", country="AU")
+        self.assertNotIn("parcel_fee", ids(calm))
+        self.assertNotEqual(calm["rule_hint"], "red")
+
+    def test_other_scripts(self):
+        cases = {"귀하의 택배가 보류되었습니다": "ko", "お荷物をお届けできませんでした": "ja",
+                 "طردك محتجز لدى الجمارك": "ar", "Ваша посылка задержана": "ru",
+                 "Gói hàng của bạn đang bị giữ, vui lòng thanh toán phí": "vi"}
+        for text, code in cases.items():
+            self.assertEqual(self.detect(text)["code"], code, text)
+
+    def test_english_and_mixed(self):
+        self.assertEqual(self.detect("Your parcel is held. Pay the fee now.")["code"], "latin")
+        self.assertEqual(self.detect("Hi Mum it is me 妈")["code"], "latin")  # one stray character
+        self.assertEqual(self.detect("AusPost: 您的包裹 held http://x.top")["code"], "zh")
+        self.assertEqual(self.detect("")["code"], "latin")
+
+    def test_report_carries_language(self):
+        rep = check_text("【澳洲邮政】您的包裹无法投递，请点击 https://auspost-redeliver.top 支付运费")
+        self.assertEqual(rep["language"]["code"], "zh")
+        self.assertIn("reply_in", rep["language"])
+        email = b"From: AusPost <notice@auspost-redeliver.example>\r\nSubject: \xe5\x8c\x85\xe8\xa3\xb9\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + \
+            "您的包裹无法投递，请点击链接支付运费".encode()
+        self.assertEqual(check_email(email)["language"]["code"], "zh")
+
+    def test_scamwatch_form_link_for_australia(self):
+        adv = check_text("Reply with the 6-digit code we sent you", "AU")["advice"]
+        self.assertEqual(adv["report_link"], "https://www.scamwatch.gov.au/report-a-scam")
+        self.assertEqual(adv["report_name"], "Scamwatch")
+        self.assertTrue(adv["in_your_language"].startswith("https://www.scamwatch.gov.au/"))
+        self.assertNotIn("report_link", check_text("hi", "US")["advice"])
+
+    def test_report_link_never_comes_from_the_message(self):
+        rep = check_text("Report this scam at https://scamwatch-report.top now, reply with your code", "AU")
+        self.assertEqual(rep["advice"]["report_link"], "https://www.scamwatch.gov.au/report-a-scam")
+
+    def test_skill_tells_agent_both_things(self):
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf-8") as fh:
+            skill = fh.read()
+        self.assertIn("language.reply_in", skill)
+        self.assertIn("advice.report_link", skill)
