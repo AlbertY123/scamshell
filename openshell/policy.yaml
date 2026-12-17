@@ -95,7 +95,13 @@ network_policies:
         rules:
           - allow:
               method: GET
+              path: "/gmail/v1/users/me/messages"
+          - allow:
+              method: GET
               path: "/gmail/v1/users/me/messages/**"
+          - allow:
+              method: GET
+              path: "/gmail/v1/users/me/labels"
           - allow:
               method: GET
               path: "/gmail/v1/users/me/labels/**"

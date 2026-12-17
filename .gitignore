@@ -19,3 +19,8 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+# ScamShell personal config: never commit
+secrets/
+family.json
+gmail-token.json
+*.eml.local
