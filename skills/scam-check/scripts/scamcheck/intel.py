@@ -2,7 +2,10 @@
 
 ScamShell never visits a suspicious link. These calls only ask reputation services
 *about* a link or domain. Inside OpenShell, the sandbox policy allows exactly these
-hosts, methods and paths and nothing else (see openshell/policy.yaml).
+hosts, methods and paths and nothing else (see openshell/policy.yaml for RDAP, and
+openshell/providers/ for the keyed services). The API keys never enter the sandbox:
+the variables hold OpenShell placeholders, and OpenShell puts the real key into the
+request only as it leaves for that one service.
 
 Every lookup fails soft: if a service is unreachable, blocked or has no key, the
 result says "unavailable" and the offline checks still stand.
@@ -11,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -20,6 +24,13 @@ from datetime import datetime, timezone
 TIMEOUT = 6
 UA = "ScamShell/0.1 (+https://github.com/AlbertY123/scamshell)"
 
+
+
+def _q(value: str) -> str:
+    """Quote a key for a URL, but leave URL-safe values (such as an OpenShell placeholder) byte for byte."""
+    if re.fullmatch(r"[A-Za-z0-9._~:-]+", value):
+        return value
+    return urllib.parse.quote(value, safe="")
 
 def _request(method: str, url: str, data: bytes | None = None, headers: dict | None = None) -> tuple[int, dict | None, str]:
     req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": UA, **(headers or {})})
@@ -72,7 +83,7 @@ def safe_browsing(urls: list[str]) -> dict:
         },
     }
     status, data, err = _request(
-        "POST", f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={urllib.parse.quote(key)}",
+        "POST", f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={_q(key)}",
         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     if status != 200:
         return {"service": "safe_browsing", "status": "unavailable", "error": err or f"HTTP {status}"}

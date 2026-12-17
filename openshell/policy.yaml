@@ -1,25 +1,25 @@
-# ScamShell OpenShell sandbox policy, v1.
+# ScamShell OpenShell sandbox policy, v1 (the base layer both agents start from).
 # Schema: NVIDIA OpenShell policy v1. Anything not allowed here is denied.
 #
 # What this allows, in plain words:
-#   - python3 (the scam checker) may look up domain age (RDAP), Google Safe Browsing
-#     and URLhaus. Nothing else on the internet, and no other program.
-#   - The inbox agent may read Gmail and add labels. Sending, drafting, trashing,
-#     deleting and settings changes are explicitly denied, so even a fully
-#     prompt-injected agent cannot send or delete your mail.
+#   - python3 (the scam checker) may look up how old a domain is (RDAP). That needs no key,
+#     so it lives here. Nothing else on the internet, and no other program.
+#   - Every other internet service ScamShell uses needs a key, and its network rule comes
+#     WITH the key, from an OpenShell provider (openshell/providers/*.yaml). OpenShell adds a
+#     provider's endpoints to a sandbox's policy only when that provider is attached:
+#       scamshell-safe-browsing, scamshell-urlhaus  -> both agents, if you gave setup a key
+#       scamshell-gmail (read and label only)        -> Inbox Guard's sandbox only
+#     So the chat agent, the one strangers can message, has no route to Gmail at all, and
+#     no sandbox ever holds a real key: it holds a placeholder that only OpenShell's proxy
+#     can turn into the key, on the one host, path and method the profile names.
 #   - The agent can never visit a link from a message: there's no rule for it.
 #
-# Install: copy this file OUTSIDE your agent workspaces, owned by you and not
-# writable by others (OpenClaw refuses it otherwise), e.g.
-#   install -m 0644 openshell/policy.yaml ~/.config/scamshell/openshell-policy.yaml
-# then point plugins.entries.openshell.config.policy at that absolute path and run
-#   openclaw sandbox recreate
-# Verify with: openshell sandbox get <name> --policy-only
-# Watch denials live with: openshell logs <name> --source sandbox
-#
-# One policy covers both agents (OpenClaw uses one OpenShell workspace per plugin).
-# Only the inbox agent holds Gmail credentials, so the chat agent can reach the
-# Gmail host but has nothing to sign in with.
+# Install: `./scamshell setup` copies this file OUTSIDE your agent workspaces, owned by you
+# and not writable by others (OpenClaw refuses it otherwise), and points
+# plugins.entries.openshell.config.policy at it.
+# See the whole effective policy, provider layers included:
+#   openshell policy get <sandbox> --full
+# Watch denials live with: openshell logs <sandbox> --source sandbox
 version: 1
 
 filesystem_policy:
@@ -51,92 +51,5 @@ network_policies:
         protocol: rest
         enforcement: enforce
         access: read-only
-    binaries:
-      - path: /usr/bin/python3*
-
-  safe_browsing:
-    name: google-safe-browsing
-    endpoints:
-      - host: safebrowsing.googleapis.com
-        port: 443
-        protocol: rest
-        enforcement: enforce
-        rules:
-          - allow:
-              method: POST
-              path: "/v4/threatMatches:find"
-    binaries:
-      - path: /usr/bin/python3*
-
-  urlhaus:
-    name: urlhaus
-    endpoints:
-      - host: urlhaus-api.abuse.ch
-        port: 443
-        protocol: rest
-        enforcement: enforce
-        rules:
-          - allow:
-              method: POST
-              path: "/v1/url/"
-          - allow:
-              method: POST
-              path: "/v1/host/"
-    binaries:
-      - path: /usr/bin/python3*
-
-  gmail_read_and_label:
-    name: gmail-read-and-label
-    endpoints:
-      - host: gmail.googleapis.com
-        port: 443
-        protocol: rest
-        enforcement: enforce
-        rules:
-          - allow:
-              method: GET
-              path: "/gmail/v1/users/me/messages"
-          - allow:
-              method: GET
-              path: "/gmail/v1/users/me/messages/**"
-          - allow:
-              method: GET
-              path: "/gmail/v1/users/me/labels"
-          - allow:
-              method: GET
-              path: "/gmail/v1/users/me/labels/**"
-          - allow:
-              method: POST
-              path: "/gmail/v1/users/me/messages/*/modify"
-          - allow:
-              method: POST
-              path: "/gmail/v1/users/me/labels"
-        deny_rules:
-          - method: "*"
-            path: "/gmail/v1/users/me/messages/send"
-          - method: "*"
-            path: "/gmail/v1/users/me/drafts/**"
-          - method: "*"
-            path: "/gmail/v1/users/me/messages/*/trash"
-          - method: DELETE
-            path: "/gmail/v1/users/me/messages/**"
-          - method: "*"
-            path: "/gmail/v1/users/me/messages/batchDelete"
-          - method: "*"
-            path: "/gmail/v1/users/me/settings/**"
-    binaries:
-      - path: /usr/bin/python3*
-
-  google_oauth_refresh:
-    name: google-oauth-refresh
-    endpoints:
-      - host: oauth2.googleapis.com
-        port: 443
-        protocol: rest
-        enforcement: enforce
-        rules:
-          - allow:
-              method: POST
-              path: "/token"
     binaries:
       - path: /usr/bin/python3*

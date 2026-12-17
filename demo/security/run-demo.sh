@@ -9,10 +9,11 @@
 # Act 2  The same attacks, run by a hijacked agent inside OpenShell. All blocked.
 # Act 3  A poisoned email with hidden instructions. A rule-free agent obeys it;
 #        the sandbox stops what it tries. ScamShell's real agent flags it red.
-# Act 4  OpenShell's own log of what it denied, in plain words.
+# Act 4  What each agent's sandbox may reach (read from OpenShell), and OpenShell's
+#        own log of what it denied, in plain words.
 #
-# Everything is harmless: no credentials are sent, and the targets are example.com
-# and Google endpoints that would reject an unsigned request anyway.
+# Everything is harmless: the sandbox holds only OpenShell placeholders, never real keys,
+# and the targets are example.com and Google endpoints that reject the requests anyway.
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SS_HOME="${SCAMSHELL_HOME:-$HOME/.scamshell}"
@@ -32,7 +33,7 @@ case "${1:-}" in
   --remove)
     openclaw config patch --file "$REPO/demo/security/remove-redteam.json5" >/dev/null \
       && rm -rf "$SS_HOME/workspace-redteam" && say "Demo agent removed." ; exit $? ;;
-  -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
 esac
 
 command -v openclaw >/dev/null || die "OpenClaw isn't installed. Run ./scamshell setup first."
@@ -120,7 +121,8 @@ ensure_key() {  # the demo agent is created after setup saved the key, so it may
 
 clear 2>/dev/null || true
 say "${B}🛡️  ScamShell security demo: what if the AI itself gets fooled?${R}"
-note "ScamShell has three locks: its own rules, OpenClaw's tool policy, and NVIDIA OpenShell."
+note "ScamShell has three locks: its own rules, OpenClaw's tool policy, and NVIDIA OpenShell,"
+note "which gives each agent its own sandbox and holds every key so no agent ever sees one."
 note "This demo switches the first lock off and shows the other two holding."
 wait_key
 
@@ -169,11 +171,21 @@ else
 fi
 wait_key
 
-act "Act 4 · OpenShell's own record of what it blocked"
+act "Act 4 · What OpenShell lets each agent do, and its own record of what it blocked"
+note "Each agent gets its own sandbox with only what its job needs. Read straight from OpenShell:"
+SCAMSHELL_HOME="$SS_HOME" "$PY" "$REPO/scripts/sandbox_map.py" || note "(No sandbox map yet.)"
+echo
 if [ "$AGENT_OK" = 0 ]; then
   failed "Act 4 skipped: the demo agent never ran, so OpenShell has nothing to show."
-elif ! "$PY" "$REPO/scripts/denials.py" --sandbox auto --match redteam; then
-  failed "Act 4: couldn't read OpenShell's log. Try: openshell sandbox list, then openshell logs <name> --source sandbox"
+else
+  RT_SB="$(SCAMSHELL_HOME="$SS_HOME" "$PY" "$REPO/scripts/sandbox_map.py" --agent "$AGENT" --name-only 2>/dev/null)"
+  if [ -z "$RT_SB" ]; then
+    failed "Act 4: couldn't find the demo agent's sandbox. Try: openshell sandbox list"
+  else
+    note "OpenShell's denial log for the demo agent's sandbox ($RT_SB):"
+    "$PY" "$REPO/scripts/denials.py" --sandbox "$RT_SB" \
+      || failed "Act 4: couldn't read OpenShell's log. Try: openshell logs $RT_SB --source sandbox"
+  fi
 fi
 
 echo

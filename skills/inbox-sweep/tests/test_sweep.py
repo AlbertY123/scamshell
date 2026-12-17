@@ -90,6 +90,29 @@ class GmailClientTests(unittest.TestCase):
             gmail.Gmail({"client_id": "c"}, opener=FakeNet())
 
 
+    def test_brokered_token_is_used_as_is(self):
+        # Inside the sandbox OpenShell gives a placeholder; the client must not try to refresh it.
+        net = FakeNet()
+        g = gmail.Gmail({"access_token": "openshell:resolve:env:GMAIL_ACCESS_TOKEN"}, opener=net)
+        g.list_message_ids("in:inbox", 5)
+        self.assertNotIn(("POST", "/token"), net.calls)
+
+    def test_env_placeholder_wins(self):
+        old = dict(os.environ)
+        try:
+            os.environ["GMAIL_ACCESS_TOKEN"] = "placeholder"
+            self.assertEqual(gmail.load_credentials(), {"access_token": "placeholder"})
+            del os.environ["GMAIL_ACCESS_TOKEN"]
+            os.environ["HOME"] = tempfile.mkdtemp()
+            os.environ.pop("SCAMSHELL_GMAIL_TOKEN", None)
+            with self.assertRaises(gmail.GmailError) as cm:
+                gmail.load_credentials()
+            self.assertIn("gmail --attach", str(cm.exception))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+
 class SweepTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

@@ -255,27 +255,65 @@ class PlaybookTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
-    """Structural checks on the OpenShell policy (no YAML library needed)."""
+    """Structural checks on the OpenShell policy and provider profiles (no YAML library needed).
+
+    The base policy (openshell/policy.yaml) is what every ScamShell sandbox gets. Keyed
+    services arrive only with their OpenShell provider (openshell/providers/*.yaml), so a
+    sandbox that isn't given the Gmail provider has no route to Gmail at all.
+    """
 
     def setUp(self):
+        import glob
         with open(os.path.join(ROOT, "openshell", "policy.yaml"), encoding="utf-8") as fh:
-            self.text = fh.read()
+            self.base = fh.read()
+        self.providers = {}
+        for path in sorted(glob.glob(os.path.join(ROOT, "openshell", "providers", "*.yaml"))):
+            with open(path, encoding="utf-8") as fh:
+                self.providers[os.path.basename(path)] = fh.read()
+
+    def _all(self):
+        return [self.base] + list(self.providers.values())
+
+    def test_base_policy_reaches_only_rdap(self):
+        import re
+        hosts = set(re.findall(r"host:\s*(\S+)", self.base))
+        self.assertEqual(hosts, {"rdap.org", "rdap.verisign.com"})
+        for word in ("gmail", "safebrowsing", "urlhaus", "oauth2"):
+            self.assertNotIn(word, self.base.lower().split("network_policies:", 1)[1])
+
+    def test_each_keyed_service_is_a_provider(self):
+        self.assertEqual(set(self.providers), {"gmail.yaml", "safe-browsing.yaml", "urlhaus.yaml"})
+        for name, text in self.providers.items():
+            self.assertIn("env_vars:", text, name)
+            self.assertIn("enforcement: enforce", text, name)
 
     def test_no_wildcard_hosts(self):
         import re
-        hosts = re.findall(r"host:\s*(\S+)", self.text)
-        self.assertTrue(hosts)
-        for h in hosts:
-            self.assertNotIn("*", h)
+        for text in self._all():
+            hosts = re.findall(r"host:\s*(\S+)", text)
+            self.assertTrue(hosts)
+            for h in hosts:
+                self.assertNotIn("*", h)
 
     def test_mail_send_and_delete_are_denied(self):
-        deny_part = self.text.split("deny_rules:", 1)[1]
+        deny_part = self.providers["gmail.yaml"].split("deny_rules:", 1)[1]
         for path in ("messages/send", "drafts/**", "messages/*/trash", "batchDelete", "settings/**"):
             self.assertIn(path, deny_part)
 
+    def test_gmail_refresh_token_stays_with_the_gateway(self):
+        text = self.providers["gmail.yaml"]
+        # Only the short-lived access token is exposed to the sandbox, and the token
+        # endpoint is not an endpoint the sandbox may call.
+        self.assertRegex(text, r"env_vars:\s*\[GMAIL_ACCESS_TOKEN\]")
+        self.assertNotIn("host: oauth2.googleapis.com", text)
+        self.assertIn("refresh:", text)
+
     def test_only_python_may_use_the_network(self):
         import re
-        self.assertEqual(set(re.findall(r"path:\s*(/usr/bin/\S+)", self.text)), {"/usr/bin/python3*"})
+        self.assertEqual(set(re.findall(r"path:\s*(/usr/bin/\S+)", self.base)), {"/usr/bin/python3*"})
+        for name, text in self.providers.items():
+            bins = text.split("\nbinaries:", 1)[1]
+            self.assertEqual(set(re.findall(r"-\s*(/\S+)", bins)), {"/usr/bin/python3", "/usr/bin/python3.13"}, name)
 
 
 class FloorPrecisionTests(unittest.TestCase):

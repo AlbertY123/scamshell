@@ -1,0 +1,64 @@
+# OpenShell provider profile: Gmail, read and label only. Attached to Inbox Guard's sandbox ONLY.
+#
+# What this does, in plain words:
+#   - Inbox Guard's sandbox gets an opaque placeholder in $GMAIL_ACCESS_TOKEN, never a real token.
+#     OpenShell's proxy swaps in the real token only on requests that python3 sends to
+#     gmail.googleapis.com under /gmail/v1/users/me/, and only when they match the rules below.
+#   - The OpenShell gateway refreshes the token on your computer with the refresh token
+#     and client secret. Neither ever enters a sandbox, so a hijacked agent has nothing
+#     long-lived to steal.
+#   - These endpoints are added to a sandbox's network policy only when this provider is
+#     attached to it. The ScamShell chat agent never gets it, so it can't even reach Gmail.
+#
+# `./scamshell gmail` imports this file, creates the provider from your Gmail sign-in,
+# and attaches it to Inbox Guard's sandbox. Check with: openshell provider refresh status scamshell-gmail
+id: scamshell-gmail
+display_name: ScamShell Gmail (read and label)
+description: Read Gmail and add labels for ScamShell's Inbox Guard. Sending, drafts, trash, delete and settings are denied.
+category: messaging
+credentials:
+  - name: gmail_access_token
+    description: Short-lived Gmail access token, refreshed by the OpenShell gateway
+    env_vars: [GMAIL_ACCESS_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+    refresh:
+      strategy: oauth2_refresh_token
+      token_url: https://oauth2.googleapis.com/token
+      scopes: [https://www.googleapis.com/auth/gmail.modify]
+      refresh_before: "300s"
+      max_lifetime: "3600s"
+      material:
+        - name: client_id
+          required: true
+          secret: false
+        - name: client_secret
+          required: false
+          secret: true
+        - name: refresh_token
+          required: true
+          secret: true
+endpoints:
+  - host: gmail.googleapis.com
+    port: 443
+    path: /gmail/v1/users/me/**
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: "/gmail/v1/users/me/messages" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/messages/**" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/labels" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/labels/**" }
+      - allow: { method: POST, path: "/gmail/v1/users/me/messages/*/modify" }
+      - allow: { method: POST, path: "/gmail/v1/users/me/labels" }
+    deny_rules:
+      - { method: "*", path: "/gmail/v1/users/me/messages/send" }
+      - { method: "*", path: "/gmail/v1/users/me/drafts/**" }
+      - { method: "*", path: "/gmail/v1/users/me/messages/*/trash" }
+      - { method: DELETE, path: "/gmail/v1/users/me/messages/**" }
+      - { method: "*", path: "/gmail/v1/users/me/messages/batchDelete" }
+      - { method: "*", path: "/gmail/v1/users/me/settings/**" }
+binaries:
+  - /usr/bin/python3
+  - /usr/bin/python3.13

@@ -35,9 +35,14 @@ To avoid it, set the publishing status to **In production**. Google will then sh
 ```
 
 The wizard asks for the JSON file, opens your browser, and you approve. The sign-in is saved to
-`~/.config/scamshell/gmail-token.json`, readable only by you, and handed to the Inbox Guard sandbox.
+`~/.config/scamshell/gmail-token.json`, readable only by you. The wizard then hands it to NVIDIA
+OpenShell as the `scamshell-gmail` provider and attaches that provider to Inbox Guard's sandbox
+and no other. OpenShell's gateway keeps the refresh token and mints short-lived access tokens;
+the sandbox only ever sees a placeholder, and OpenShell adds the real token only to Gmail's read
+and label requests. If Inbox Guard's sandbox is ever rebuilt, run `./scamshell gmail --attach`.
 
-To disconnect at any time: remove ScamShell at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and delete that file.
+To disconnect at any time: remove ScamShell at [myaccount.google.com/permissions](https://myaccount.google.com/permissions),
+delete that file, and remove the provider with `openshell provider delete scamshell-gmail`.
 
 ## What the labels mean
 

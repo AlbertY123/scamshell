@@ -23,8 +23,9 @@
           backend: "openshell",
           scope: "agent",            // one sandbox per agent, so sender memory persists
           workspaceAccess: "ro",     // the agent can read its rules but never rewrite them
-          // sandbox.docker.env is the one docker.* setting OpenShell honours.
-          docker: { env: {{CHAT_ENV}} },
+          // sandbox.docker.env is the one docker.* setting OpenShell honours. It holds no keys:
+          // keys are OpenShell providers (see plugins.entries.openshell below).
+          docker: { env: {{SANDBOX_ENV}} },
         },
         tools: {
           // Lock 2: OpenClaw tool policy. No web, no browser, no scheduling, no devices,
@@ -53,7 +54,9 @@
           backend: "openshell",
           scope: "agent",
           workspaceAccess: "ro",
-          docker: { env: {{INBOX_ENV}} },
+          // Gmail reaches this sandbox only: `./scamshell gmail` attaches the scamshell-gmail
+          // OpenShell provider to Inbox Guard's sandbox alone, never through the plugin-wide list.
+          docker: { env: {{SANDBOX_ENV}} },
         },
         tools: {
           deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
@@ -82,8 +85,10 @@
 
   plugins: {
     entries: {
-      // Lock 3: every tool call runs in an OpenShell sandbox whose policy blocks all network
-      // access except three reputation services and Gmail read/label.
+      // Lock 3: every tool call runs in an OpenShell sandbox. Its base policy allows only domain-age
+      // lookups. Everything else that needs the internet needs a key, and each key is an OpenShell
+      // provider that brings its own narrow network rule: the sandbox holds a placeholder, and
+      // OpenShell swaps in the real key only on the one host, path and method the provider names.
       openshell: {
         enabled: true,
         config: {
@@ -93,6 +98,10 @@
           mode: "remote",
           // Outside the agent workspaces, owned by you, not writable by others.
           policy: "{{POLICY_PATH}}",
+          // The reputation-key providers you set up, for both agents. Never Gmail.
+          providers: {{KEY_PROVIDERS}},
+          // Don't hand the sandbox any other key OpenShell finds on this computer (your AI key, say).
+          autoProviders: false,
         },
       },
     },

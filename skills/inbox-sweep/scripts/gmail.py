@@ -1,16 +1,19 @@
 """Minimal Gmail client for Inbox Guard, using only the standard library.
 
-It can do exactly four things: refresh its access token, list and read messages, list and
-create labels, and add labels to a message. It has no code for sending, drafting, trashing
-or deleting mail. The OpenShell policy also blocks those requests at the network layer,
-so even modified code can't do them.
+It can do exactly three things: list and read messages, list and create labels, and add
+labels to a message. It has no code for sending, drafting, trashing or deleting mail. The
+OpenShell Gmail provider (openshell/providers/gmail.yaml) also blocks those requests at
+the network layer, so even modified code can't do them.
 
-Credentials are a JSON object with client_id, client_secret and refresh_token, made by
-scripts/gmail_login.py on the operator's computer. They are read from, in order:
-  $SCAMSHELL_GMAIL_TOKEN_JSON   (the JSON itself, set through sandbox.docker.env)
-  $SCAMSHELL_GMAIL_TOKEN        (a path)
-  /agent/secrets/gmail-token.json
-  ~/.config/scamshell/gmail-token.json
+How it signs in, in order:
+  1. $GMAIL_ACCESS_TOKEN. Inside the sandbox this is an OpenShell placeholder, not a real
+     token. OpenShell swaps in the real access token as the request leaves the sandbox,
+     and its gateway refreshes that token itself. The refresh token and client secret
+     never enter the sandbox. This is the normal path.
+  2. A JSON file with client_id, client_secret and refresh_token (made by
+     scripts/gmail_login.py), for running this script on your own computer:
+       $SCAMSHELL_GMAIL_TOKEN   (a path)
+       ~/.config/scamshell/gmail-token.json
 """
 from __future__ import annotations
 
@@ -31,27 +34,36 @@ class GmailError(RuntimeError):
     pass
 
 
+NOT_ATTACHED = ("Gmail isn't attached to this sandbox. On the computer that runs ScamShell, "
+                "run ./scamshell gmail --attach (or ./scamshell gmail to sign in first).")
+
+
 def load_credentials() -> dict:
-    raw = os.environ.get("SCAMSHELL_GMAIL_TOKEN_JSON")
-    if raw:
-        return json.loads(raw)
-    paths = [os.environ.get("SCAMSHELL_GMAIL_TOKEN"), "/agent/secrets/gmail-token.json",
+    token = os.environ.get("GMAIL_ACCESS_TOKEN")
+    if token:
+        return {"access_token": token}
+    paths = [os.environ.get("SCAMSHELL_GMAIL_TOKEN"),
              os.path.join(os.path.expanduser("~"), ".config", "scamshell", "gmail-token.json")]
     for p in paths:
         if p and os.path.exists(p):
             with open(p, encoding="utf-8") as fh:
                 return json.load(fh)
-    raise GmailError("No Gmail credentials found. Run scripts/gmail_login.py on your computer, then ./scamshell setup.")
+    raise GmailError(NOT_ATTACHED)
 
 
 class Gmail:
     def __init__(self, creds: dict | None = None, opener=None):
         self.creds = creds or load_credentials()
-        for k in ("client_id", "client_secret", "refresh_token"):
-            if not self.creds.get(k):
-                raise GmailError(f"Gmail credentials are missing {k}.")
         self._token = None
         self._expires = 0.0
+        if self.creds.get("access_token"):
+            # Brokered by OpenShell: use it as is and never refresh it here.
+            self._token = self.creds["access_token"]
+            self._expires = float("inf")
+        else:
+            for k in ("client_id", "client_secret", "refresh_token"):
+                if not self.creds.get(k):
+                    raise GmailError(f"Gmail credentials are missing {k}.")
         self._open = opener or urllib.request.urlopen
 
     # -- plumbing
@@ -80,7 +92,10 @@ class Gmail:
             if "policy_denied" in detail:
                 raise GmailError(f"Blocked by the OpenShell policy: {req.get_method()} {urllib.parse.urlsplit(req.full_url).path}")
             if e.code in (400, 401) and "invalid_grant" in detail:
-                raise GmailError("Gmail sign-in has expired. Run scripts/gmail_login.py again.")
+                raise GmailError("Gmail sign-in has expired. On the computer, run ./scamshell gmail again.")
+            if e.code == 401 and self._expires == float("inf"):
+                raise GmailError("Gmail refused the brokered token. On the computer, run ./scamshell doctor; "
+                                 "if the Gmail provider shows a refresh error, run ./scamshell gmail again.")
             raise GmailError(f"Gmail API error {e.code}: {detail}")
         except urllib.error.URLError as e:
             raise GmailError(f"Could not reach Gmail: {e.reason}")
@@ -97,7 +112,7 @@ class Gmail:
         })
         return self._request(req)
 
-    # -- the four allowed operations
+    # -- the allowed operations (read, list labels, create a label, add a label)
     def list_message_ids(self, query: str, limit: int = 25) -> list[str]:
         out, page = [], None
         while len(out) < limit:

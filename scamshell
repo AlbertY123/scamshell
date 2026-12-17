@@ -8,6 +8,7 @@
 #   ./scamshell model      change the AI provider, key or model
 #   ./scamshell family     see, add or link carers and the people they look after
 #   ./scamshell gmail      connect Gmail to Inbox Guard (read and label only)
+#   ./scamshell keys       add free link-reputation keys (kept by OpenShell, not the sandbox)
 #   ./scamshell demo       the security demo: try to break out, watch OpenShell block it
 #   ./scamshell demo carer what a carer sees (offline, nothing to set up)
 #   ./scamshell test       run the tests and the labelled message sets
@@ -163,29 +164,20 @@ install_workspaces() {
   install -m 0644 "$REPO/openshell/policy.yaml" "$POLICY_DST"
 }
 
-json_env() {  # json_env KEY=VALUE ... -> {"KEY": "VALUE", ...}
-  "$PY" - "$@" <<'PY'
-import json, sys
-print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a and a.split("=", 1)[1])))
-PY
-}
-
 render_patch() {
   load_settings
-  local country="${SCAMSHELL_COUNTRY:-AU}" chat_env inbox_env gmail_json=""
-  [ -f "$TOKEN_FILE" ] && gmail_json="$(cat "$TOKEN_FILE")"
-  chat_env="$(json_env "SCAMSHELL_COUNTRY=$country" \
-    "GOOGLE_SAFE_BROWSING_API_KEY=${GOOGLE_SAFE_BROWSING_API_KEY:-}" "URLHAUS_AUTH_KEY=${URLHAUS_AUTH_KEY:-}")"
-  inbox_env="$(json_env "SCAMSHELL_COUNTRY=$country" \
-    "GOOGLE_SAFE_BROWSING_API_KEY=${GOOGLE_SAFE_BROWSING_API_KEY:-}" "URLHAUS_AUTH_KEY=${URLHAUS_AUTH_KEY:-}" \
-    "SCAMSHELL_GMAIL_TOKEN_JSON=$gmail_json")"
+  local country="${SCAMSHELL_COUNTRY:-AU}" sandbox_env providers
+  # No keys in the sandbox environment. The nulls delete keys an older ScamShell put there.
+  sandbox_env="$("$PY" -c 'import json,sys; print(json.dumps({"SCAMSHELL_COUNTRY": sys.argv[1],
+    "GOOGLE_SAFE_BROWSING_API_KEY": None, "URLHAUS_AUTH_KEY": None, "SCAMSHELL_GMAIL_TOKEN_JSON": None}))' "$country")"
+  providers="$(key_providers_json)"
   "$PY" - "$REPO/config/scamshell.template.json5" "$SS_HOME/openclaw-patch.json5" \
-        "$SS_HOME" "$POLICY_DST" "$chat_env" "$inbox_env" <<'PY'
+        "$SS_HOME" "$POLICY_DST" "$sandbox_env" "$providers" <<'PY'
 import os, sys
-src, dst, home, policy, chat_env, inbox_env = sys.argv[1:]
+src, dst, home, policy, sandbox_env, providers = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
 for k, v in {"{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy,
-             "{{CHAT_ENV}}": chat_env, "{{INBOX_ENV}}": inbox_env}.items():
+             "{{SANDBOX_ENV}}": sandbox_env, "{{KEY_PROVIDERS}}": providers}.items():
     text = text.replace(k, v)
 fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -538,6 +530,188 @@ sandbox_selftest() {
   return 1
 }
 
+# ---------------------------------------------------------------- OpenShell credential providers
+# ScamShell's keys never go into a sandbox. Each one is an OpenShell provider: OpenShell keeps
+# the real key, the sandbox gets a placeholder, and OpenShell's proxy swaps the key in only on
+# a request to the one host, path and method its profile (openshell/providers/*.yaml) names.
+# A provider also brings its network rule with it, so a sandbox without the Gmail provider
+# has no route to Gmail at all. The reputation keys go to both agents; Gmail goes to Inbox
+# Guard's sandbox alone.
+PROFILE_DIR="$REPO/openshell/providers"
+GMAIL_PROVIDER="scamshell-gmail"
+SB_PROVIDER="scamshell-safe-browsing"
+UH_PROVIDER="scamshell-urlhaus"
+
+remove_setting() {  # remove_setting KEY
+  [ -f "$SETTINGS" ] || return 0
+  grep -v "^$1=" "$SETTINGS" > "$SETTINGS.tmp" 2>/dev/null || true
+  mv "$SETTINGS.tmp" "$SETTINGS"; chmod 600 "$SETTINGS"
+}
+
+install_profiles() {  # import ScamShell's provider profiles into OpenShell, or update them
+  local f id rc=0
+  : >"$LOG/profiles.log"
+  for f in "$PROFILE_DIR"/*.yaml; do
+    [ -f "$f" ] || { echo "No profiles in $PROFILE_DIR" >>"$LOG/profiles.log"; return 1; }
+    id="$(sed -n 's/^id:[[:space:]]*//p' "$f" | head -1)"
+    if run_t 60 openshell profile export "$id" >/dev/null 2>&1; then
+      run_t 60 openshell profile update "$id" -f "$f" >>"$LOG/profiles.log" 2>&1 \
+        || run_t 60 openshell profile update -f "$f" >>"$LOG/profiles.log" 2>&1 || rc=1
+    else
+      run_t 60 openshell profile import -f "$f" >>"$LOG/profiles.log" 2>&1 || rc=1
+    fi
+  done
+  return "$rc"
+}
+
+provider_exists() { run_t 60 openshell provider get "$1" >/dev/null 2>&1; }
+
+save_key_provider() {  # save_key_provider NAME ENVVAR: the key is in $ENVVAR; it goes to OpenShell, never into argv
+  local name="$1" var="$2"
+  if provider_exists "$name"; then
+    run_t 60 openshell provider update "$name" --credential "$var" >>"$LOG/providers.log" 2>&1
+  else
+    run_t 60 openshell provider create --name "$name" --type "$name" --credential "$var" >>"$LOG/providers.log" 2>&1
+  fi
+}
+
+store_key() {  # store_key KIND KEY: KIND is safe_browsing or urlhaus
+  local name var
+  case "$1" in
+    safe_browsing) name="$SB_PROVIDER"; var=GOOGLE_SAFE_BROWSING_API_KEY ;;
+    urlhaus) name="$UH_PROVIDER"; var=URLHAUS_AUTH_KEY ;;
+  esac
+  if ( export "$var=$2"; save_key_provider "$name" "$var" ); then
+    save_setting "HAS_${var}" 1; remove_setting "$var"
+    ok "Key handed to OpenShell as provider $name (no sandbox ever sees it)"
+  else
+    bad "OpenShell didn't take the key."; show_log "$LOG/providers.log" 6
+    hint "Try again later with: ./scamshell keys"
+    return 1
+  fi
+}
+
+migrate_keys() {  # older installs kept the reputation keys in settings.env and the sandbox environment
+  load_settings
+  [ -n "${GOOGLE_SAFE_BROWSING_API_KEY:-}" ] && store_key safe_browsing "$GOOGLE_SAFE_BROWSING_API_KEY"
+  [ -n "${URLHAUS_AUTH_KEY:-}" ] && store_key urlhaus "$URLHAUS_AUTH_KEY"
+  unset GOOGLE_SAFE_BROWSING_API_KEY URLHAUS_AUTH_KEY
+  load_settings
+}
+
+key_providers_json() {  # the providers both agents' sandboxes get, as a JSON list
+  load_settings
+  local list=()
+  [ "${HAS_GOOGLE_SAFE_BROWSING_API_KEY:-}" = 1 ] && list+=("$SB_PROVIDER")
+  [ "${HAS_URLHAUS_AUTH_KEY:-}" = 1 ] && list+=("$UH_PROVIDER")
+  "$PY" -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${list[@]}"
+}
+
+setup_providers() {  # profiles in, old keys moved out of settings.env
+  have openshell && openshell_up || { warn "OpenShell isn't answering, so the key providers weren't set up."; return 1; }
+  if install_profiles; then ok "ScamShell's credential profiles are in OpenShell (Gmail, Safe Browsing, URLhaus)"
+  else bad "OpenShell didn't accept ScamShell's credential profiles."; show_log "$LOG/profiles.log" 10; return 1; fi
+  migrate_keys
+}
+
+gmail_field() { "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$TOKEN_FILE" "$1"; }
+
+save_gmail_provider() {  # Gmail sign-in -> OpenShell provider that the gateway refreshes itself
+  [ -f "$TOKEN_FILE" ] || return 0
+  : >"$LOG/providers.log"
+  (
+    GMAIL_ACCESS_TOKEN="$("$PY" - "$TOKEN_FILE" <<'PY'
+import json, sys, urllib.parse, urllib.request
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+body = urllib.parse.urlencode({"client_id": c["client_id"], "client_secret": c["client_secret"],
+                               "refresh_token": c["refresh_token"], "grant_type": "refresh_token"}).encode()
+req = urllib.request.Request("https://oauth2.googleapis.com/token", data=body, method="POST",
+                             headers={"Content-Type": "application/x-www-form-urlencoded"})
+with urllib.request.urlopen(req, timeout=30) as r:
+    print(json.load(r)["access_token"])
+PY
+)" || { echo "Couldn't get a Gmail access token from Google." >&2; exit 1; }
+    SCAMSHELL_GMAIL_CLIENT_SECRET="$(gmail_field client_secret)"
+    SCAMSHELL_GMAIL_REFRESH_TOKEN="$(gmail_field refresh_token)"
+    export GMAIL_ACCESS_TOKEN SCAMSHELL_GMAIL_CLIENT_SECRET SCAMSHELL_GMAIL_REFRESH_TOKEN
+    if ! provider_exists "$GMAIL_PROVIDER"; then
+      run_t 60 openshell provider create --name "$GMAIL_PROVIDER" --type "$GMAIL_PROVIDER" \
+        --credential GMAIL_ACCESS_TOKEN || exit 1
+    fi
+    # The gateway keeps the refresh token and client secret and mints new access tokens.
+    run_t 60 openshell provider refresh configure "$GMAIL_PROVIDER" --credential-key GMAIL_ACCESS_TOKEN \
+      --strategy oauth2-refresh-token --material "client_id=$(gmail_field client_id)" \
+      --secret-material-env client_secret=SCAMSHELL_GMAIL_CLIENT_SECRET \
+      --secret-material-env refresh_token=SCAMSHELL_GMAIL_REFRESH_TOKEN
+  ) >>"$LOG/providers.log" 2>&1
+}
+
+gmail_to_openshell() {  # the Gmail sign-in becomes an OpenShell provider on Inbox Guard's sandbox only
+  [ -f "$TOKEN_FILE" ] || return 0
+  have openshell && openshell_up || { bad "OpenShell isn't answering, so Gmail can't be handed to it."; return 1; }
+  install_profiles >/dev/null 2>&1 || true
+  if save_gmail_provider; then ok "Gmail sign-in handed to OpenShell (it refreshes the token; no sandbox holds it)"
+  else bad "OpenShell didn't take the Gmail sign-in."; show_log "$LOG/providers.log" 8; return 1; fi
+  attach_gmail
+}
+
+inbox_sandbox() {  # prints the name of Inbox Guard's OpenShell sandbox, if it exists
+  local n
+  for n in $("$PY" "$REPO/scripts/sandbox_name.py" inbox_guard "$SS_HOME/workspace-inbox" --all 2>/dev/null); do
+    run_t 60 openshell sandbox get "$n" >/dev/null 2>&1 && { printf '%s' "$n"; return 0; }
+  done
+  return 1
+}
+
+gmail_attached() {  # gmail_attached SANDBOX
+  run_t 60 openshell sandbox provider list "$1" 2>/dev/null | has -F "$GMAIL_PROVIDER"
+}
+
+warm_inbox_sandbox() {  # OpenClaw makes a sandbox on an agent's first tool call, so ask for one
+  printf '  %sStarting Inbox Guard'"'"'s sandbox (one short AI turn)...%s\n' "$D" "$N"
+  run_t 360 openclaw agent --agent inbox_guard --session-key "scamshell-warmup-$(date +%s)" --timeout 300 \
+    --message "Use your exec tool to run exactly: echo sandbox-ready  Then reply with its output only." \
+    >"$LOG/warmup.log" 2>&1 || true
+}
+
+attach_gmail() {  # give Inbox Guard's sandbox, and no other, the Gmail provider
+  [ -f "$TOKEN_FILE" ] || return 0
+  local sb
+  sb="$(inbox_sandbox)" || { warm_inbox_sandbox; sb="$(inbox_sandbox)"; } || {
+    bad "Inbox Guard's sandbox didn't start, so Gmail isn't attached to it yet."; show_log "$LOG/warmup.log" 6
+    hint "Try again with: ./scamshell gmail --attach"; return 1; }
+  if gmail_attached "$sb"; then skip "Gmail provider attached to Inbox Guard's sandbox ($sb) only"; return 0; fi
+  if run_t 120 openshell sandbox provider attach "$sb" "$GMAIL_PROVIDER" --wait --timeout 60 >"$LOG/attach.log" 2>&1; then
+    ok "Gmail provider attached to Inbox Guard's sandbox ($sb) only"
+  else
+    bad "OpenShell didn't attach the Gmail provider to $sb."; show_log "$LOG/attach.log" 6; return 1
+  fi
+}
+
+refresh_sandboxes() {
+  # The sandboxes copy the family list when they start, so restart them to pick up changes.
+  # Inbox Guard's new sandbox gets its Gmail provider back.
+  run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
+  [ -f "$TOKEN_FILE" ] && attach_gmail
+  return 0
+}
+
+cmd_keys() {
+  [ "${1:-}" = "--in-setup" ] || banner
+  step "Reputation keys (optional, free)"
+  have openshell && openshell_up || die "OpenShell isn't running. Check with ./scamshell doctor"
+  install_profiles || { bad "OpenShell didn't accept ScamShell's credential profiles."; show_log "$LOG/profiles.log" 10; return 1; }
+  say "  Free keys make link checks stronger. OpenShell keeps them; the sandboxes only ever see a"
+  say "  placeholder. Press Enter to skip each."
+  local k changed=0
+  k="$(ask_secret "Google Safe Browsing API key:")"; [ -n "$k" ] && store_key safe_browsing "$k" && changed=1
+  k="$(ask_secret "URLhaus auth key:")"; [ -n "$k" ] && store_key urlhaus "$k" && changed=1
+  k=""
+  if [ "$changed" = 1 ] && [ "${1:-}" != "--in-setup" ] && have openclaw; then
+    apply_config && refresh_sandboxes && ok "Both agents' sandboxes restarted with the new keys"
+  fi
+}
+
 # ---------------------------------------------------------------- OpenClaw
 cfg_get() {  # cfg_get PATH -> prints the value, fails when it's unset
   local v; v="$(run_t 120 openclaw config get "$1" 2>/dev/null)" || return 1
@@ -620,8 +794,14 @@ sys.exit(1)'
 }
 auth_migration_help() {
   bad "OpenClaw's saved keys need a one-time move to its new key store before models can answer."
-  hint "Run this yourself, then run ./scamshell setup again:  openclaw doctor --fix"
-  hint "ScamShell doesn't run it for you, because it changes OpenClaw's own files."
+  hint "OpenClaw's doctor can't do the move while the gateway is running, so run these yourself, in order:"
+  hint "  1.  openclaw gateway stop --force     stops the gateway so doctor can open OpenClaw's state"
+  hint "  2.  openclaw gateway status           check that it no longer shows the gateway running"
+  hint "  3.  openclaw doctor --fix             moves the keys"
+  hint "  4.  ./scamshell setup                 starts the gateway again with ScamShell's settings"
+  hint "If doctor still says the state database is busy, close any terminal that is running"
+  hint "'openclaw gateway', or stop it with:  pkill -f 'openclaw.*gateway'   then repeat steps 2 to 4."
+  hint "ScamShell doesn't run these for you, because they stop OpenClaw and change its own files."
 }
 
 # A model name that is just the provider twice (openai/openai) breaks model lookups.
@@ -845,10 +1025,6 @@ pair_person() {
 
 family_py() { "$PY" "$REPO/scripts/family.py" "$@"; }
 
-refresh_sandboxes() {
-  # The sandboxes copy the family list when they start, so restart them to pick up changes.
-  run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
-}
 
 consent_question() {  # consent_question PERSON CARER -> 0 if they agree
   say "  ${B}$1 decides what $2 sees.${N} With $1's OK, $2 gets a short heads-up when ScamShell"
@@ -966,11 +1142,14 @@ cmd_setup() {
     country="$(printf '%s' "$country" | tr '[:lower:]' '[:upper:]')"; save_setting SCAMSHELL_COUNTRY "$country"
     tz="$(ask "Your time zone, for the weekly digest:" "${SCAMSHELL_TZ:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*zoneinfo/##' || echo UTC)}")"
     save_setting SCAMSHELL_TZ "$tz"
-    say "  Optional: free reputation keys make link checks stronger. Press Enter to skip each."
-    k="$(ask_secret "Google Safe Browsing API key:")"; [ -n "$k" ] && save_setting GOOGLE_SAFE_BROWSING_API_KEY "$k"
-    k="$(ask_secret "URLhaus auth key:")"; [ -n "$k" ] && save_setting URLHAUS_AUTH_KEY "$k"
-    ok "Saved to $SETTINGS (only you can read it)"
+    ok "Saved to $SETTINGS"
   fi
+  if setup_providers; then
+    load_settings
+    if [ "${HAS_GOOGLE_SAFE_BROWSING_API_KEY:-}" = 1 ] || [ "${HAS_URLHAUS_AUTH_KEY:-}" = 1 ]; then
+      skip "Reputation keys are with OpenShell (add more: ./scamshell keys)"
+    else cmd_keys --in-setup || true; fi
+  else warn "Link checks will run without reputation keys. Add them later: ./scamshell keys"; fi
 
   step "5/8  Installing ScamShell into OpenClaw"
   install_workspaces && ok "Agents and skills installed in $SS_HOME"
@@ -996,7 +1175,7 @@ cmd_setup() {
 
   step "Last bits: Gmail, schedules and a sandbox test"
   load_settings
-  if [ -f "$TOKEN_FILE" ]; then skip "Gmail connected"
+  if [ -f "$TOKEN_FILE" ]; then skip "Gmail connected"; gmail_to_openshell || true
   elif yes_no "Connect a Gmail inbox now, so Inbox Guard labels scam emails? (or later: ./scamshell gmail)" N; then
     cmd_gmail --in-setup || warn "Gmail isn't connected yet. Run ./scamshell gmail later."
   else hint "Skipped. Run ./scamshell gmail any time."; fi
@@ -1023,6 +1202,11 @@ inbox_schedules() {
 
 # ---------------------------------------------------------------- gmail
 cmd_gmail() {
+  if [ "${1:-}" = "--attach" ]; then
+    banner; step "Hand Gmail to OpenShell and attach it to Inbox Guard's sandbox"
+    [ -f "$TOKEN_FILE" ] || die "Gmail isn't connected yet. Run: ./scamshell gmail"
+    gmail_to_openshell; return
+  fi
   [ "${1:-}" = "--in-setup" ] || banner
   step "Connect Gmail (read and label only)"
   say "  You need a Google OAuth client file of type 'Desktop app'."
@@ -1064,6 +1248,7 @@ PY
 
   if have openclaw && [ -f "$SS_HOME/openclaw-patch.json5" ]; then
     apply_config && restart_gateway || return 1
+    gmail_to_openshell || return 1
     inbox_schedules
   fi
   ok "Inbox Guard will check new mail every 15 minutes."
@@ -1230,6 +1415,48 @@ cmd_doctor() {
     case "$perm" in -rw-r--r--|-rw-------|-r--r--r--) ok "Policy installed, not writable by others" ;; *) bad "Policy permissions are $perm"; hint "chmod 644 $POLICY_DST"; problems=$((problems+1)) ;; esac
     cmp -s "$POLICY_DST" "$REPO/openshell/policy.yaml" && ok "Policy matches the repo" || { warn "Installed policy differs from the repo"; hint "./scamshell update"; }
   else bad "Policy not installed"; hint "./scamshell setup"; problems=$((problems+1)); fi
+  if have openshell && openshell_up; then
+    local id f sb missing=0
+    for f in "$PROFILE_DIR"/*.yaml; do
+      id="$(sed -n 's/^id:[[:space:]]*//p' "$f" | head -1)"
+      run_t 60 openshell profile export "$id" >/dev/null 2>&1 || missing=1
+    done
+    [ "$missing" = 0 ] && ok "ScamShell's credential profiles are in OpenShell" \
+      || { bad "Some ScamShell credential profiles are missing from OpenShell"; hint "./scamshell update"; problems=$((problems+1)); }
+    [ "${HAS_GOOGLE_SAFE_BROWSING_API_KEY:-}" = 1 ] && { provider_exists "$SB_PROVIDER" && ok "Safe Browsing key held by OpenShell, not the sandbox" \
+      || { bad "Safe Browsing provider missing"; hint "./scamshell keys"; problems=$((problems+1)); }; }
+    [ "${HAS_URLHAUS_AUTH_KEY:-}" = 1 ] && { provider_exists "$UH_PROVIDER" && ok "URLhaus key held by OpenShell, not the sandbox" \
+      || { bad "URLhaus provider missing"; hint "./scamshell keys"; problems=$((problems+1)); }; }
+    if [ -n "${GOOGLE_SAFE_BROWSING_API_KEY:-}${URLHAUS_AUTH_KEY:-}" ]; then
+      warn "A reputation key is still in $SETTINGS from an older ScamShell"; hint "./scamshell update moves it into OpenShell"
+    fi
+    if have openclaw; then
+      run_t 120 openclaw config get plugins.entries.openshell.config.autoProviders 2>/dev/null | has -x 'false' \
+        && ok "Sandboxes get only the keys ScamShell names (no automatic keys)" \
+        || { warn "OpenShell may hand sandboxes other keys it finds on this computer"; hint "./scamshell update"; }
+      if run_t 120 openclaw config get agents.entries 2>/dev/null | has -E 'SCAMSHELL_GMAIL_TOKEN_JSON|URLHAUS_AUTH_KEY"?[: ]+"[^"]|GOOGLE_SAFE_BROWSING_API_KEY"?[: ]+"[^"]'; then
+        bad "A key is still in a sandbox's environment (older ScamShell)"; hint "./scamshell update"; problems=$((problems+1))
+      else ok "No keys in any sandbox's environment"; fi
+    fi
+    if [ -f "$TOKEN_FILE" ]; then
+      provider_exists "$GMAIL_PROVIDER" && ok "Gmail sign-in held by OpenShell, which refreshes the token itself" \
+        || { bad "Gmail isn't handed to OpenShell yet"; hint "./scamshell gmail --attach"; problems=$((problems+1)); }
+      if run_t 60 openshell provider refresh status "$GMAIL_PROVIDER" >"$LOG/refresh.log" 2>&1 && ! has -Ei 'failed|invalid_grant|unauthori[sz]ed|revoked' "$LOG/refresh.log"; then
+        ok "Gmail token refresh healthy"
+      else warn "OpenShell reports a problem refreshing the Gmail token"; show_log "$LOG/refresh.log" 6; hint "./scamshell gmail (signs in again)"; fi
+      if sb="$(inbox_sandbox)"; then
+        gmail_attached "$sb" && ok "Gmail provider attached to Inbox Guard's sandbox ($sb)" \
+          || { bad "Inbox Guard's sandbox has no Gmail provider, so the inbox check can't read mail"; hint "./scamshell gmail --attach"; problems=$((problems+1)); }
+      else hint "Inbox Guard's sandbox starts on its next check; then: ./scamshell gmail --attach"; fi
+      for sb in $("$PY" "$REPO/scripts/sandbox_name.py" scamshell "$SS_HOME/workspace" --all 2>/dev/null) \
+                $("$PY" "$REPO/scripts/sandbox_name.py" scamshell_redteam "$SS_HOME/workspace-redteam" --all 2>/dev/null); do
+        run_t 60 openshell sandbox get "$sb" >/dev/null 2>&1 || continue
+        if gmail_attached "$sb"; then bad "Sandbox $sb (not Inbox Guard) holds the Gmail provider"
+          hint "openshell sandbox provider detach $sb $GMAIL_PROVIDER"; problems=$((problems+1))
+        else ok "Sandbox $sb has no Gmail access, as intended"; fi
+      done
+    fi
+  fi
   if [ "${1:-}" = "--sandbox" ] && have openshell; then sandbox_selftest || problems=$((problems+1))
   else hint "Start a test sandbox too:  ./scamshell doctor --sandbox"; fi
 
@@ -1263,10 +1490,13 @@ from gmail import Gmail; g = Gmail(); g.labels()" >/dev/null 2>"$LOG/gmail.err";
 cmd_update() {
   banner
   install_workspaces && ok "Rules, skills and policy refreshed"
+  setup_providers || warn "Couldn't update the OpenShell credential providers. Check: ./scamshell doctor"
   if have openclaw; then
     apply_config || die "OpenClaw's settings weren't changed."
     say "  Restarting ScamShell's sandboxes so they pick up the new rules (their check history restarts)."
     restart_gateway || exit 1
+    run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
+    [ -f "$TOKEN_FILE" ] && { gmail_to_openshell || warn "Gmail isn't attached yet. Run: ./scamshell doctor"; }
   fi
 }
 
@@ -1283,7 +1513,7 @@ cmd_test() {
   return "$rc"
 }
 
-cmd_help() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+cmd_help() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
   local cmd="${1:-help}"; shift || true
@@ -1294,6 +1524,7 @@ main() {
     doctor) cmd_doctor "$@" ;;
     model) have openclaw || die "Run ./scamshell setup first."; cmd_model "$@" && restart_gateway ;;
     gmail) cmd_gmail "$@" ;;
+    keys) cmd_keys "$@" ;;
     family) cmd_family "$@" ;;
     demo)
       if [ "${1:-}" = carer ]; then shift; exec "$PY" "$REPO/scripts/carer_demo.py" "$@"; fi

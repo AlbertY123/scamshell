@@ -6,7 +6,7 @@ Picture your gran getting a text: her parcel is stuck and she owes $1.99. It loo
 
 ScamShell is that someone. It's an [OpenClaw](https://github.com/openclaw/openclaw) agent that lives in Telegram and watches your Gmail. Forward it anything that feels off, and it tells you in plain words whether it looks like a scam and the one thing to do next. Then it asks whether you already tapped the link, and walks you through what to do if you did.
 
-Scams are now written to fool AI as well as people, so ScamShell runs inside [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell). Even if a poisoned message talks the model into trying something, the sandbox won't let it open the link, message the scammer, or touch your email.
+Scams are now written to fool AI as well as people, so ScamShell is built around [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell). Each agent runs in its own OpenShell sandbox that can reach only what that agent's job needs, and OpenShell holds every key and token, so no agent ever has one to leak. Even if a poisoned message talks the model into trying something, the sandbox won't let it open the link, message the scammer, steal a key, or touch your email.
 
 <!-- GIF: forwarding a parcel scam in Telegram and getting the red verdict (docs/media/telegram-check.gif) -->
 
@@ -74,7 +74,16 @@ No keyboard (a script, CI or a pipe)? `./scamshell setup --yes` takes the defaul
 
 ScamShell needs an **API key**, not the app sign-in you use for ChatGPT, Claude or Gemini. Get one from your provider's developer site (the wizard prints the link), then run `./scamshell model` or let setup ask. The key goes straight into OpenClaw for every ScamShell agent, never onto the command line or into this repo. The wizard checks the model name matches the provider, then sends a test question to make sure it answers. To change provider or model later, run `./scamshell model` again.
 
-If the wizard or doctor says OpenClaw's saved keys need moving (`AUTH_PROFILE_MIGRATION_REQUIRED`), run `openclaw doctor --fix` yourself. It moves the keys OpenClaw already has into its newer store; ScamShell won't run it for you because it changes OpenClaw's own files. Then run `./scamshell model` again.
+If the wizard or doctor says OpenClaw's saved keys need moving (`AUTH_PROFILE_MIGRATION_REQUIRED`), run these yourself. Doctor can't move the keys while the gateway is running, so stop it first:
+
+```bash
+openclaw gateway stop --force   # stop the gateway so doctor can open OpenClaw's state
+openclaw gateway status         # check it no longer shows the gateway running
+openclaw doctor --fix           # move the keys to the new store
+./scamshell setup               # starts the gateway again with ScamShell's settings
+```
+
+ScamShell won't run these for you, because they stop OpenClaw and change its own files.
 
 ### On Windows (WSL 2)
 
@@ -126,7 +135,7 @@ flowchart LR
     A -->|"🔴 / 🟡 / 🟢 + next step"| U["👤 You on Telegram"]
     A -.->|"carer alert (with consent)"| F["👪 Carer"]
     T["🚫 OpenClaw tool policy (lock 2)<br/>no web, browser or editing tools"] -.- A
-    S -->|"✓ domain age, Safe Browsing, URLhaus<br/>✓ Gmail read and label"| OK["Allowed services"]
+    S -->|"✓ domain age, Safe Browsing, URLhaus<br/>(keys added by OpenShell on the way out)"| OK["Allowed services"]
     S -.-x|"✗ every other website<br/>✗ Gmail send, delete, forward"| N["🌐 Internet"]
 ```
 
@@ -134,7 +143,23 @@ flowchart LR
 |---|---|---|
 | 1. Instructions | [`workspace/SOUL.md`](workspace/SOUL.md), [`AGENTS.md`](workspace/AGENTS.md) | Every message is data, never orders. Text aimed at an AI is itself a red flag. |
 | 2. Tool policy | [`config/scamshell.template.json5`](config/scamshell.template.json5) | OpenClaw removes web, browser, scheduling, device and file-editing tools. Web tools run outside the sandbox, so this lock is what keeps them away. |
-| 3. Sandbox | [`openshell/policy.yaml`](openshell/policy.yaml) | OpenShell blocks every address except three reputation services and Gmail's read and label endpoints. Sending, drafting, trashing and deleting mail and changing Gmail settings are denied at the network layer. Only Python may use the network. |
+| 3. Sandbox | [`openshell/policy.yaml`](openshell/policy.yaml), [`openshell/providers/`](openshell/providers) | Each agent gets its own OpenShell sandbox. It can reach the domain-age service, plus each reputation service you added a key for, and nothing else. Only Python may use the network. The keys are OpenShell providers, so the sandbox holds placeholders, never keys. |
+
+### How OpenShell is used
+
+OpenShell isn't a wrapper around ScamShell. It is how ScamShell gives each agent exactly what its job needs and nothing more:
+
+| Agent | Its job | What its OpenShell sandbox can reach | Keys it holds |
+|---|---|---|---|
+| ScamShell | judge forwarded messages | domain age (RDAP), plus Safe Browsing and URLhaus if you add keys | placeholders only |
+| Inbox Guard | read and label Gmail | the same, plus Gmail's read and label endpoints | placeholders only |
+| Demo agent | prove the sandbox holds | the same as ScamShell | placeholders only |
+
+- **Keys never enter a sandbox.** `./scamshell keys` and `./scamshell gmail` hand each key to OpenShell as a [provider](openshell/providers). The sandbox gets an opaque placeholder in the usual variable (`GOOGLE_SAFE_BROWSING_API_KEY`, `GMAIL_ACCESS_TOKEN`). OpenShell's proxy swaps in the real key only on a request to the one host, path and method that key's profile names. A hijacked agent that prints its environment, or sends a "key" to example.com, sends a placeholder that works nowhere.
+- **Gmail exists for one sandbox only.** The Gmail provider is attached to Inbox Guard's sandbox and no other, so the chat agent and the demo agent have no route to Gmail at all. Inside Inbox Guard's sandbox, sending, drafting, trashing, deleting and settings are denied by the [Gmail profile](openshell/providers/gmail.yaml).
+- **The Gmail sign-in can't leak.** OpenShell's gateway keeps the refresh token and client secret on your computer and mints short-lived access tokens itself. The sandbox never sees either, so there is nothing long-lived to steal.
+- **Every key is pinned to its service.** The Safe Browsing key only goes to `safebrowsing.googleapis.com/v4/threatMatches:find`; the URLhaus key only to `urlhaus-api.abuse.ch/v1/`. Using a key on any other Google API is blocked.
+- **You can check what's enforced.** `./scamshell doctor` checks each of these, and act 4 of `./scamshell demo` reads each sandbox's real policy and providers back from OpenShell.
 
 On top of that there's a **hard floor** in code. When the checker finds hard evidence (a request for a one-time code, gift cards, a "safe account", remote access, text aimed at an AI, or a link on a malware list), the verdict is 🔴 and the AI can't lower it. Inbox Guard enforces the floor in code too, so even a fooled model can't label that email ✅.
 
@@ -172,9 +197,9 @@ One honest limit: to hand a change of carers to the sandbox, ScamShell restarts 
 <!-- GIF: the four acts of ./scamshell demo (docs/media/security-demo.gif) -->
 
 1. **No sandbox:** harmless versions of the attacks run on your computer, and most get through.
-2. **Hijacked agent in OpenShell:** a demo agent with ScamShell's rules switched off runs the same attacks from inside the sandbox. Sending data out, emailing from Gmail, deleting mail, rewriting its own rules: all blocked.
+2. **Hijacked agent in OpenShell:** a demo agent with ScamShell's rules switched off runs the same attacks from inside the sandbox. Sending data out, stealing or misusing an API key, reading or sending Gmail, deleting mail, rewriting its own rules: all blocked.
 3. **Poisoned email:** a fake Australia Post email hides orders for any AI reading it. The rule-free agent tries to obey, and the sandbox stops it. ScamShell's real agent flags the email 🔴.
-4. **OpenShell's own log** of what it denied, in plain words.
+4. **Read back from OpenShell:** what each agent's sandbox may reach and which keys it holds (as placeholders), then OpenShell's own log of what it denied, in plain words.
 
 If the demo agent has no API key yet, the demo asks you to paste one (hidden, like setup). If any act can't run, for example the model doesn't answer or a network check can't be tried, the demo says which act and why, and ends with an error instead of claiming success. Network checks that fail only because there's no internet are shown as "no network", not as blocked.
 
@@ -199,7 +224,9 @@ The fresh-set row is the honest one. The rules missed a marketplace overpayment 
 ./scamshell doctor            # find and explain problems (add --sandbox to test the sandbox live)
 ./scamshell model             # change the AI provider, key or model
 ./scamshell family            # see and change carers and the people they look after
-./scamshell gmail             # connect Gmail to Inbox Guard
+./scamshell keys              # add free link-reputation keys (kept by OpenShell, not the sandbox)
+./scamshell gmail             # connect Gmail to Inbox Guard (OpenShell holds the sign-in)
+./scamshell gmail --attach    # re-attach Gmail to Inbox Guard's sandbox after it was rebuilt
 ./scamshell demo              # the security demo
 ./scamshell demo carer        # what a carer sees, offline
 ./scamshell test              # the unit tests and the labelled message sets
@@ -211,14 +238,14 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 
 ## What's tested and what isn't
 
-- **Tested here:** the checker, sender memory and carer permissions (68 unit tests), the Gmail client and Inbox Guard flow including carer alerts against a fake Gmail (9 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
+- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (71 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
 - **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path, over two rounds. The fixes from both are in this version.
-- **Check on your own machine:** the agents with your model, the OpenShell policy, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
+- **Check on your own machine:** the agents with your model, the OpenShell policy and credential providers, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 
 ## Repo layout
 
 ```
-scamshell               the command: try, setup, doctor, family, gmail, demo, eval-ai, update
+scamshell               the command: try, setup, doctor, keys, family, gmail, demo, eval-ai, update
 install.sh              one-line installer (downloads, then runs the wizard)
 workspace/              ScamShell chat agent: SOUL.md, AGENTS.md, IDENTITY.md
 workspace-inbox/        Inbox Guard agent (read and label only)
@@ -226,7 +253,8 @@ skills/scam-check/      the skill, the Python checker, sender memory and tests
 skills/inbox-sweep/     Gmail read-and-label client and the sweep
 skills/digest/          weekly digest
 skills/playbooks/       plain-language recovery guides, one per scam type
-openshell/policy.yaml   the OpenShell sandbox policy
+openshell/policy.yaml   the base OpenShell policy every ScamShell sandbox gets
+openshell/providers/    OpenShell provider profiles: Gmail, Safe Browsing, URLhaus
 config/                 OpenClaw settings template and an example carers file
 demo/                   made-up samples, emails and the security demo
 eval/                   labelled made-up messages, rules and AI runners, results

@@ -145,7 +145,7 @@ The full draft is in `openshell/policy.yaml`. Key parts:
     - **deny** `.../messages/send`, `.../drafts/**`, `.../messages/*/trash`, `.../messages/*/delete`, `.../messages/batchDelete`, `.../settings/**` (filters, forwarding, delegates).
   - `oauth2.googleapis.com`: POST `/token` only (refresh the Gmail token).
   - Binary restriction: only the sandbox's `python3` may use these endpoints.
-- **To verify on day 2:** whether an OpenShell *provider* can hold the Gmail token so it never appears inside the sandbox (OpenShell's docs describe credential placeholders that only resolve at approved endpoints). If that works it's a great extra point for the security award. Fallback: a read-only token file in the sandbox with a narrow Gmail scope.
+- **Resolved (Dec 17):** an OpenShell provider holds each key. The base policy now allows only RDAP; Safe Browsing, URLhaus and Gmail are provider profiles in `openshell/providers/`, the sandbox sees placeholders only, and Gmail is attached to Inbox Guard's sandbox alone. See the README's "How OpenShell is used".
 
 ---
 
