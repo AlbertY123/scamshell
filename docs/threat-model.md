@@ -31,6 +31,8 @@ Anyone who can send the user a message or email. They control the full text, HTM
 
 OpenClaw's web tools (`web_fetch`, `web_search`) and the browser run on the gateway host, not inside the sandbox, so OpenShell's network policy never sees them. That's why both agents deny `group:web` and `group:ui` in the OpenClaw tool policy. The demo agent keeps those denials too: the point of the demo is that locks 2 and 3 hold when lock 1 (the model's own judgement) fails.
 
+Plugin tools are a gap to watch. A plugin can add tools that run on the gateway host too. Both agents deny `codex_*`, the tools a Codex plugin adds, and both pin their turns to OpenClaw's own runtime so the tool policy and sandbox apply. If you install another plugin that adds tools, check `openclaw config get agents.entries.scamshell.tools` and add its tools to the deny list.
+
 ## Known gaps
 
 - One OpenShell policy covers both agents, because OpenClaw uses one OpenShell workspace per plugin. The chat agent can reach the Gmail host but holds no Gmail credentials.

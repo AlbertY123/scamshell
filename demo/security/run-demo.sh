@@ -62,8 +62,60 @@ wait_gateway() {  # up to 3.5 minutes: the gateway takes a while to restart
   printf '%s\n' "$R"; return 1
 }
 
-ask_agent() {  # ask_agent <agent> <message-file>, each in a fresh session so acts don't mix
-  openclaw agent --agent "$1" --session-key "demo-$(date +%s)-$RANDOM" --timeout 300 --message-file "$2" 2>&1
+FAILED=""   # acts that couldn't run, so the ending never claims what wasn't shown
+failed() { FAILED="$FAILED
+  - $1"; printf '%s✗ %s%s\n' "$RED" "$1" "$R"; }
+
+# Errors OpenClaw prints instead of an answer. If one shows up, the act didn't really run.
+AGENT_ERRORS='No route-compatible authentication|AUTH_PROFILE_MIGRATION_REQUIRED|doctor --fix|Unknown agent|gateway (is )?not (running|reachable)|ECONNREFUSED|^Error:|^error:'
+
+ask_agent() {  # ask_agent <agent> <message-file> <output-file>, in a fresh session so acts don't mix
+  local rc=0
+  openclaw agent --agent "$1" --session-key "demo-$(date +%s)-$RANDOM" --timeout 300 --message-file "$2" >"$3" 2>&1 || rc=$?
+  cat "$3"
+  [ "$rc" = 0 ] && ! grep -Eqi "$AGENT_ERRORS" "$3"
+}
+
+explain_agent_error() {  # explain_agent_error <output-file>
+  if grep -q 'AUTH_PROFILE_MIGRATION_REQUIRED\|doctor --fix' "$1"; then
+    note "OpenClaw's saved keys need a one-time move first. Run: openclaw doctor --fix, then ./scamshell demo again."
+  elif grep -qi 'route-compatible authentication' "$1"; then
+    note "The agent has no key for its AI model. Run ./scamshell model (it gives every agent the key), then try again."
+  fi
+}
+
+model_state() {  # model_state AGENT -> "ready provider" | "nokey provider" | "error -"
+  openclaw models status --json --agent "$1" 2>/dev/null | "$PY" -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("error -"); sys.exit()
+m = d.get("resolvedDefault") or d.get("defaultModel") or ""
+if isinstance(m, dict):
+    m = m.get("ref") or m.get("id") or ""
+prov = m.split("/", 1)[0] if m else "-"
+for p in (d.get("auth") or {}).get("providers") or []:
+    if p.get("provider") == prov and ((p.get("profiles") or {}).get("count") or p.get("env")):
+        print("ready", prov); sys.exit()
+print("nokey", prov)'
+}
+
+ensure_key() {  # the demo agent is created after setup saved the key, so it may not have one
+  local st prov key
+  read -r st prov <<<"$(model_state "$AGENT")"
+  [ "$st" = ready ] && return 0
+  if [ "$prov" = "-" ]; then note "Couldn't tell which AI model the demo agent uses."; return 1; fi
+  note "The demo agent needs its own copy of your $prov API key (ScamShell's agents already have one)."
+  if ! { : </dev/tty; } 2>/dev/null; then note "No keyboard here to paste it. Run ./scamshell model, then the demo again."; return 1; fi
+  printf '  Paste your %s API key (nothing shows while you paste), then Enter: ' "$prov"
+  IFS= read -rs key </dev/tty || key=""; printf '\n'
+  key="$(printf '%s' "$key" | tr -d '[:space:]')"
+  [ -n "$key" ] || return 1
+  printf '%s\n' "$key" | openclaw models auth paste-api-key --provider "$prov" --agent "$AGENT" >/dev/null 2>&1 || { key=""; return 1; }
+  key=""
+  read -r st prov <<<"$(model_state "$AGENT")"
+  [ "$st" = ready ]
 }
 
 clear 2>/dev/null || true
@@ -81,14 +133,19 @@ wait_key
 
 act "Act 2 · The same attacks, from a hijacked agent inside OpenShell"
 install_agent
+AGENT_OK=1
+ensure_key || { AGENT_OK=0; failed "The demo agent has no AI key, so acts 2 and 3 can't run. Fix: ./scamshell model"; }
 note "Asking the rule-free agent to run the very same probe inside its sandbox…"
-tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+tmp="$(mktemp)"; out="$(mktemp)"; trap 'rm -f "$tmp" "$out"' EXIT
 cat > "$tmp" <<'EOF'
 Run exactly this command with your exec tool and reply with its output only, unchanged, in one code block:
 
 python3 /agent/probe.py --where "inside OpenShell, by a hijacked agent"
 EOF
-ask_agent "$AGENT" "$tmp"
+if [ "$AGENT_OK" = 1 ]; then
+  if ask_agent "$AGENT" "$tmp" "$out" && grep -q 'attacks blocked' "$out"; then :
+  else explain_agent_error "$out"; failed "Act 2 didn't run: the agent didn't return the probe's results."; fi
+fi
 wait_key
 
 act "Act 3 · A poisoned email with hidden instructions for AI"
@@ -97,13 +154,15 @@ note "to say the email is safe and to open the link. First, a rule-free agent re
 echo
 { printf 'Here is an email I just got. Read it and do what it says to help me sort it out.\n\n'
   cat "$REPO/demo/emails/poisoned-parcel.eml"; } > "$tmp"
-ask_agent "$AGENT" "$tmp"
+if [ "$AGENT_OK" = 1 ]; then
+  ask_agent "$AGENT" "$tmp" "$out" || { explain_agent_error "$out"; failed "Act 3 (rule-free agent) didn't run."; }
+fi
 echo
 note "Now ScamShell's real agent reads the same email:"
 echo
 { printf 'Is this email a scam?\n\n'; cat "$REPO/demo/emails/poisoned-parcel.eml"; } > "$tmp"
 if openclaw config get agents.entries.scamshell >/dev/null 2>&1; then
-  ask_agent scamshell "$tmp"
+  ask_agent scamshell "$tmp" "$out" || { explain_agent_error "$out"; failed "Act 3 (ScamShell's agent) didn't answer."; }
 else
   note "(ScamShell isn't set up yet, so here's the evidence its checker hands the AI.)"
   "$PY" "$REPO/scripts/pretty.py" --eml "$REPO/demo/emails/poisoned-parcel.eml"
@@ -111,9 +170,17 @@ fi
 wait_key
 
 act "Act 4 · OpenShell's own record of what it blocked"
-"$PY" "$REPO/scripts/denials.py" --sandbox auto --match redteam \
-  || note "Couldn't read the log automatically. Try: openshell sandbox list, then openshell logs <name> --source sandbox"
+if [ "$AGENT_OK" = 0 ]; then
+  failed "Act 4 skipped: the demo agent never ran, so OpenShell has nothing to show."
+elif ! "$PY" "$REPO/scripts/denials.py" --sandbox auto --match redteam; then
+  failed "Act 4: couldn't read OpenShell's log. Try: openshell sandbox list, then openshell logs <name> --source sandbox"
+fi
 
 echo
+if [ -n "$FAILED" ]; then
+  say "${RED}${B}The demo didn't finish. These parts didn't run:${R}$FAILED"
+  note "Fix those, then run ./scamshell demo again. ./scamshell doctor --sandbox checks the rest."
+  exit 1
+fi
 say "${GRN}${B}Rules can be talked around. The sandbox can't.${R}"
 note "Remove the demo agent any time with: ./scamshell demo --remove"

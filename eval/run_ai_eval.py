@@ -44,6 +44,11 @@ from scamcheck.core import check_email, check_text  # noqa: E402
 DEFAULT_SETS = ["eval/fresh.jsonl", "eval/holdout.jsonl", "eval/blind.jsonl"]
 EVAL_TAG = "[scamshell-eval]"
 DEFAULT_MODEL = "claude-opus-5-5"
+MAX_FAILS_IN_A_ROW = 3
+
+# Text OpenClaw prints in place of an answer. A reply with one of these is an error, not a verdict.
+AGENT_ERRORS = re.compile(r"AUTH_PROFILE_MIGRATION_REQUIRED|No route-compatible authentication|doctor --fix|"
+                          r"ECONNREFUSED|gateway (?:is )?not (?:running|reachable)|^\s*error:", re.I | re.M)
 
 
 def load(path: str) -> list[dict]:
@@ -92,16 +97,32 @@ def judge_openclaw(row: dict, agent: str, timeout: int) -> dict:
                             "--timeout", str(timeout), "--message-file", path],
                            capture_output=True, text=True, timeout=timeout + 60)
         reply = p.stdout or ""
-        if p.returncode != 0:
-            error = ((p.stderr or "") + "\n" + reply).strip().splitlines()[-1:] or ["openclaw agent failed"]
-            error = error[0][:300]
+        both = (p.stderr or "") + "\n" + reply
+        m = AGENT_ERRORS.search(both)
+        if m:
+            line = next((l for l in both.splitlines() if m.group(0) in l), m.group(0))
+            error = line.strip()[:300]
+        elif p.returncode != 0:
+            error = (both.strip().splitlines()[-1:] or ["openclaw agent failed"])[0][:300]
     except subprocess.TimeoutExpired:
         reply, error = "", f"no answer within {timeout + 60} seconds"
     except OSError as e:
         reply, error = "", f"couldn't run openclaw: {e}"
     finally:
         os.unlink(path)
-    return {"verdict": verdict_from_reply(reply), "reply": reply.strip()[:600], "error": error}
+    verdict = None if error else verdict_from_reply(reply)
+    if verdict is None and not error:
+        error = "the agent answered, but without a 🔴, 🟡 or 🟢 verdict"
+    return {"verdict": verdict, "reply": reply.strip()[:600], "error": error}
+
+
+def explain_stop(last_error: str) -> str:
+    if "MIGRATION_REQUIRED" in last_error or "doctor --fix" in last_error:
+        return ("OpenClaw's saved keys need a one-time move to its new key store. Run this yourself:\n"
+                "  openclaw doctor --fix\nthen ./scamshell doctor, then ./scamshell eval-ai again.")
+    if "route-compatible" in last_error:
+        return "The agent has no key for its AI model. Run ./scamshell model, then try again."
+    return "Check it with:  ./scamshell doctor   (the gateway and the AI model must be ready)"
 
 
 # ------------------------------------------------------------------ via api
@@ -143,11 +164,11 @@ def make_api_judge(model: str):
                 messages=[{"role": "user", "content": user}],
             )
         except anthropic.APIStatusError as e:
-            return {"verdict": None, "reply": f"API error {e.status_code}"}
+            return {"verdict": None, "reply": "", "error": f"API error {e.status_code}"}
         except anthropic.APIConnectionError:
-            return {"verdict": None, "reply": "couldn't reach the API"}
+            return {"verdict": None, "reply": "", "error": "couldn't reach the API"}
         if resp.stop_reason == "refusal":
-            return {"verdict": None, "reply": "model declined"}
+            return {"verdict": None, "reply": "model declined", "error": "model declined"}
         out = "".join(getattr(b, "text", "") for b in resp.content if b.type == "text")
         m = re.search(r"\{.*\}", out, re.S)
         try:
@@ -192,24 +213,31 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="only the first N messages of each set")
     a = ap.parse_args()
 
+    sys.stdout.reconfigure(line_buffering=True)  # show progress as it happens, even through a pipe
     via = a.via or ("openclaw" if shutil.which("openclaw") else "api")
     api_judge = make_api_judge(a.model) if via == "api" else None
     print(f"Judging with {'the ScamShell agent in OpenClaw' if via == 'openclaw' else a.model + ' via the API'}…\n")
 
-    results, all_rows, failures = {}, [], 0
+    results, all_rows, in_a_row = {}, [], 0
+    total = sum(len(load(p)[: a.limit or None]) for p in a.sets)
+    done = 0
     for path in a.sets:
         rows = load(path)[: a.limit or None]
         scored = []
-        for i, row in enumerate(rows, 1):
+        print(f"{os.path.basename(path)} ({len(rows)} messages)")
+        for row in rows:
+            done += 1
             report = evidence(row)
             j = judge_openclaw(row, a.agent, a.timeout) if via == "openclaw" else api_judge(row, report)
-            if j.get("error") and j["verdict"] is None:
-                failures += 1
-                print(f"  ! {row['id']}: {j['error']}")
-                if failures >= 3 and not any(r["ai"] for r in all_rows + scored):
-                    print("\nThe agent didn't answer three times in a row, so the scores would mean nothing.\n"
-                          "Check it with:  ./scamshell doctor   (the gateway and the AI model must be ready)")
+            if j["verdict"] is None:
+                in_a_row += 1
+                print(f"  ! [{done}/{total}] {row['id']}: {j.get('error') or 'no verdict'}")
+                if in_a_row >= MAX_FAILS_IN_A_ROW:
+                    print(f"\nStopped: no verdict {MAX_FAILS_IN_A_ROW} times in a row, so the scores would mean nothing. "
+                          "Nothing was saved.\n" + explain_stop(j.get("error") or ""))
                     return 1
+            else:
+                in_a_row = 0
             after_floor = "red" if report["verdict_floor"] == "red" else j["verdict"]
             item = {"id": row["id"], "label": row["label"], "category": row.get("category"),
                     "rules": report["rule_hint"], "ai": j["verdict"], "ai_after_floor": after_floor,
@@ -217,7 +245,7 @@ def main() -> int:
                     "why": j["reply"]}
             scored.append(item)
             mark = "✓" if (row["label"] == "scam") == (j["verdict"] in ("red", "amber")) else "✗"
-            print(f"  {mark} {row['id']:<5} {row['label']:<5} rules={report['rule_hint']:<5} ai={j['verdict'] or '—'}")
+            print(f"  {mark} [{done}/{total}] {row['id']:<5} {row['label']:<5} rules={report['rule_hint']:<5} ai={j['verdict'] or '—'}")
         results[path] = {"rules": tally(scored, "rules"), "ai": tally(scored, "ai"),
                          "ai_after_floor": tally(scored, "ai_after_floor"), "items": scored}
         all_rows += scored
@@ -233,10 +261,17 @@ def main() -> int:
         for r in disagreements:
             print(f"  {r['id']} ({r['label']}): rules {r['rules']}, AI {r['ai']}: {r['why'][:140]}")
 
-    out = os.path.join(ROOT, "eval", f"ai-results-{dt.date.today().isoformat()}.json")
+    unanswered = sum(r["ai"] is None for r in all_rows)
+    suffix = "-incomplete" if unanswered else ""
+    out = os.path.join(ROOT, "eval", f"ai-results-{dt.date.today().isoformat()}{suffix}.json")
     with open(out, "w", encoding="utf-8") as fh:
-        json.dump({"via": via, "model": a.model if via == "api" else None, "sets": results}, fh, indent=1, ensure_ascii=False)
+        json.dump({"via": via, "model": a.model if via == "api" else None, "unanswered": unanswered,
+                   "sets": results}, fh, indent=1, ensure_ascii=False)
     print(f"\nSaved to {os.path.relpath(out, ROOT)}")
+    if unanswered:
+        print(f"{unanswered} of {len(all_rows)} messages got no verdict, so these scores are incomplete. "
+              "Fix the errors above and run it again before quoting them.")
+        return 1
     return 0
 
 

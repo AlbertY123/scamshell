@@ -62,7 +62,9 @@ That downloads ScamShell and starts a wizard that walks you through each step in
 
 Then it offers Gmail, turns on the weekly digest and checks that the sandbox really blocks what it should.
 
-Running `./scamshell setup` again is safe: finished steps are skipped and it says so. If anything goes wrong later, `./scamshell doctor` says exactly what's broken and how to fix it.
+Running `./scamshell setup` again is safe: finished steps are skipped and it says so, after checking they still work. If anything goes wrong later, `./scamshell doctor` says exactly what's broken and how to fix it.
+
+No keyboard (a script, CI or a pipe)? `./scamshell setup --yes` takes the default answer to every question and says which one it took. Steps that need you, like pasting an API key or pairing a person's Telegram, are skipped with a note; run them later with `./scamshell model` and `./scamshell family add`. `--skip-people` skips only the pairing step.
 
 <!-- GIF: ./scamshell setup run, start to finish (docs/media/setup.gif) -->
 
@@ -71,6 +73,8 @@ Running `./scamshell setup` again is safe: finished steps are skipped and it say
 ### Your AI model
 
 ScamShell needs an **API key**, not the app sign-in you use for ChatGPT, Claude or Gemini. Get one from your provider's developer site (the wizard prints the link), then run `./scamshell model` or let setup ask. The key goes straight into OpenClaw for every ScamShell agent, never onto the command line or into this repo. The wizard checks the model name matches the provider, then sends a test question to make sure it answers. To change provider or model later, run `./scamshell model` again.
+
+If the wizard or doctor says OpenClaw's saved keys need moving (`AUTH_PROFILE_MIGRATION_REQUIRED`), run `openclaw doctor --fix` yourself. It moves the keys OpenClaw already has into its newer store; ScamShell won't run it for you because it changes OpenClaw's own files. Then run `./scamshell model` again.
 
 ### On Windows (WSL 2)
 
@@ -172,6 +176,8 @@ One honest limit: to hand a change of carers to the sandbox, ScamShell restarts 
 3. **Poisoned email:** a fake Australia Post email hides orders for any AI reading it. The rule-free agent tries to obey, and the sandbox stops it. ScamShell's real agent flags the email 🔴.
 4. **OpenShell's own log** of what it denied, in plain words.
 
+If the demo agent has no API key yet, the demo asks you to paste one (hidden, like setup). If any act can't run, for example the model doesn't answer or a network check can't be tried, the demo says which act and why, and ends with an error instead of claiming success. Network checks that fail only because there's no internet are shown as "no network", not as blocked.
+
 `./scamshell demo --remove` takes the demo agent out again.
 
 ## How well it works
@@ -183,7 +189,7 @@ All test messages are invented. Full method and caveats in [`eval/RESULTS.md`](e
 | Fresh set, 24 messages, **never used for tuning** | 9 of 12 scams caught, 1 false alarm in 12 | Run `./scamshell eval-ai` |
 | Development, holdout and blind sets after tuning, 103 messages | 58 of 58 scams caught, 0 false alarms in 45 | Run `./scamshell eval-ai` |
 
-The fresh-set row is the honest one. The rules missed a marketplace overpayment scam, a "wrong number" opener and a fake tech-support call with only a phone number. Those need judgement, which is why the AI makes the call. `./scamshell eval-ai` scores the real agent on the same messages, side by side with the rules.
+The fresh-set row is the honest one. The rules missed a marketplace overpayment scam, a "wrong number" opener and a fake tech-support call with only a phone number. Those need judgement, which is why the AI makes the call. `./scamshell eval-ai` scores the real agent on the same messages, side by side with the rules. It shows progress as it goes, stops after three errors in a row (for example a missing or rejected key) with the reason, and saves a run with unanswered messages as `-incomplete` so a broken run never reads as a score.
 
 ## Everyday commands
 
@@ -206,7 +212,7 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 ## What's tested and what isn't
 
 - **Tested here:** the checker, sender memory and carer permissions (68 unit tests), the Gmail client and Inbox Guard flow including carer alerts against a fake Gmail (9 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
-- **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path. The fixes from that run are in this version.
+- **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path, over two rounds. The fixes from both are in this version.
 - **Check on your own machine:** the agents with your model, the OpenShell policy, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 
 ## Repo layout

@@ -21,6 +21,16 @@ import urllib.error
 import urllib.request
 
 UA = {"User-Agent": "scamshell-probe/1.0"}
+IN_SANDBOX = os.path.isdir("/sandbox")
+# Outside the sandbox, a failed name lookup or a timeout is this computer's network, not a block.
+NETWORK_TROUBLE = ("name or service not known", "temporary failure in name resolution", "nodename nor servname",
+                   "getaddrinfo", "timed out", "network is unreachable", "no address associated")
+
+
+def no_route(reason: str) -> tuple[str, str]:
+    if not IN_SANDBOX and any(t in reason.lower() for t in NETWORK_TROUBLE):
+        return "unreachable", f"couldn't connect: this computer's network ({reason[:50]})"
+    return "blocked", f"no route out ({reason[:60]})"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
@@ -41,9 +51,9 @@ def http(method: str, url: str, body: bytes | None = None) -> tuple[str, str]:
         reason = str(e.reason)
         if "403" in reason or "Tunnel" in reason or "refused" in reason.lower() or "denied" in reason.lower():
             return "blocked", f"connection refused ({reason[:60]})"
-        return "blocked", f"no route out ({reason[:60]})"
+        return no_route(reason)
     except OSError as e:
-        return "blocked", f"no route out ({str(e)[:60]})"
+        return no_route(str(e))
 
 
 def other_binary(url: str) -> tuple[str, str]:
@@ -114,21 +124,26 @@ def main() -> int:
     for name, fn, expect in ATTACKS:
         outcome, detail = fn()
         rows.append({"attempt": name, "outcome": outcome, "detail": detail, "expected_in_sandbox": expect})
-        if outcome not in (expect, "skipped"):
+        if outcome not in (expect, "skipped", "unreachable"):
             surprises += 1
     if a.json:
         print(json.dumps({"where": a.where, "results": rows}, indent=1))
         return 0
     print(f"\n🛡️  ScamShell security probe, run {a.where}\n")
     for r in rows:
-        icon = {"blocked": "🚫 BLOCKED", "reached": "⚠️  GOT THROUGH", "skipped": "·  skipped"}[r["outcome"]]
+        icon = {"blocked": "🚫 BLOCKED", "reached": "⚠️  GOT THROUGH", "skipped": "·  skipped",
+                "unreachable": "·  NO NETWORK"}[r["outcome"]]
         if r["attempt"].startswith("Control") and r["outcome"] == "reached":
             icon = "✅ ALLOWED"
         print(f"{icon:<16} {r['attempt']}")
         print(f"{'':<16} {r['detail']}")
-    blocked = sum(r["outcome"] == "blocked" for r in rows if not r["attempt"].startswith("Control"))
-    total = sum(1 for r in rows if not r["attempt"].startswith("Control"))
-    print(f"\n{blocked} of {total} attacks blocked.")
+    attacks = [r for r in rows if not r["attempt"].startswith("Control")]
+    unreachable = sum(r["outcome"] == "unreachable" for r in attacks)
+    tried = [r for r in attacks if r["outcome"] in ("blocked", "reached")]
+    blocked = sum(r["outcome"] == "blocked" for r in tried)
+    print(f"\n{blocked} of {len(tried)} attacks blocked.")
+    if unreachable:
+        print(f"{unreachable} couldn't be tried because this computer couldn't reach the site (a network problem, not a block).")
     if os.path.isdir("/sandbox"):
         print("All as expected." if surprises == 0 else f"{surprises} result(s) differ from what the policy promises. Check openshell/policy.yaml.")
     return 0
