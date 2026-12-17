@@ -182,6 +182,76 @@ add_automation() {  # add_automation NAME SCHEDULE AGENT MESSAGE
   fi
 }
 
+# ---------------------------------------------------------------- platform check
+# check_platform MODE   (MODE is "setup" or "doctor"). Prints findings, sets PLATFORM_FATAL=1
+# when OpenShell can't run here, and adds to PLATFORM_PROBLEMS.
+PLATFORM_FATAL=0; PLATFORM_PROBLEMS=0
+check_platform() {
+  local PLATFORM=other ARCH="" KERNEL="" LANDLOCK=0 REPO_ON_WINDOWS_DRIVE=0 DOCKER_DESKTOP=0 line
+  while IFS= read -r line; do
+    case "$line" in PLATFORM=*|ARCH=*|KERNEL=*|LANDLOCK=*|REPO_ON_WINDOWS_DRIVE=*|DOCKER_DESKTOP=*) eval "${line%%=*}=\"\${line#*=}\"" ;; esac
+  done < <("$PY" "$REPO/scripts/platform_check.py" 2>/dev/null || true)
+  fatal() { bad "$1"; PLATFORM_FATAL=1; PLATFORM_PROBLEMS=$((PLATFORM_PROBLEMS+1)); }
+  case "$PLATFORM/$ARCH" in
+    mac/arm64) ok "macOS on Apple Silicon" ;;
+    mac/*) fatal "Intel Macs aren't supported by OpenShell."
+           hint "Run ScamShell on a Linux machine or a free cloud VM instead: docs/deploy-oracle.md" ;;
+    linux/*) ok "Linux $ARCH (kernel $KERNEL)" ;;
+    wsl1/*) fatal "This is WSL 1. OpenShell needs WSL 2."
+            hint "In Windows PowerShell: wsl --set-version <your distro name> 2   (wsl -l -v lists names)" ;;
+    wsl2/x86_64) warn "Windows WSL 2 (kernel $KERNEL). OpenShell lists WSL 2 as experimental." ;;
+    wsl2/*) warn "Windows WSL 2 on $ARCH. OpenShell only lists WSL 2 on x86_64, so this may not work."
+            hint "If the sandbox won't start, use a free cloud VM instead: docs/deploy-oracle.md" ;;
+    *) warn "Untested system: $(uname -s) $(uname -m)" ;;
+  esac
+
+  if [ "$PLATFORM" = linux ] || [ "$PLATFORM" = wsl2 ]; then
+    if [ "${LANDLOCK:-0}" -ge 3 ] 2>/dev/null; then ok "Landlock ABI $LANDLOCK (OpenShell needs 3 or newer)"
+    else
+      if [ "${LANDLOCK:-0}" -gt 0 ] 2>/dev/null; then fatal "Landlock ABI $LANDLOCK is too old. OpenShell needs ABI 3 or newer (Linux 6.2+)."
+      else fatal "This kernel doesn't offer Landlock, so OpenShell's sandbox can't start."; fi
+      if [ "$PLATFORM" = wsl2 ]; then
+        hint "In Windows PowerShell run:  wsl --update   then  wsl --shutdown   then reopen Ubuntu and rerun."
+        hint "If it still fails, WSL's kernel doesn't have Landlock: use a free cloud VM instead (docs/deploy-oracle.md)."
+      else
+        hint "Use a distro with Linux 6.2 or newer, such as Ubuntu 24.04, or a free cloud VM (docs/deploy-oracle.md)."
+      fi
+    fi
+  fi
+
+  if [ "$REPO_ON_WINDOWS_DRIVE" = 1 ]; then
+    warn "ScamShell is on a Windows drive ($REPO). File permissions don't work there and it's slow."
+    hint "Clone it inside Linux instead:  cd ~ && git clone https://github.com/AlbertY123/scamshell.git"
+    PLATFORM_PROBLEMS=$((PLATFORM_PROBLEMS+1))
+  fi
+
+  if ! have docker; then
+    fatal "Docker isn't installed here."
+    case "$PLATFORM" in
+      wsl2) hint "Install Docker Desktop for Windows, then Settings > Resources > WSL integration > turn on your distro." ;;
+      mac) hint "Install Docker Desktop for Mac and start it." ;;
+      *) hint "Install Docker Engine 28+: https://docs.docker.com/engine/install/ubuntu/ (docs/deploy-oracle.md has the commands)." ;;
+    esac
+  elif ! docker info >/dev/null 2>&1; then
+    fatal "Docker is installed but not running, or you can't use it."
+    case "$PLATFORM" in
+      wsl2) hint "Start Docker Desktop on Windows. If it's running, check Settings > Resources > WSL integration for your distro." ;;
+      mac) hint "Start Docker Desktop." ;;
+      *) hint "sudo systemctl start docker   and add yourself to the docker group:  sudo usermod -aG docker \$USER  (then log out and in)" ;;
+    esac
+  else
+    local dv major; dv="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"; major="${dv%%.*}"
+    if [ -n "$major" ] && [ "$major" -ge 28 ] 2>/dev/null; then ok "Docker $dv running"
+    elif [ -n "$dv" ]; then fatal "Docker $dv is too old. OpenShell needs Docker 28 or newer."; hint "Update Docker, then rerun."
+    else ok "Docker running"; fi
+    if [ "$PLATFORM" = wsl2 ] && [ "$DOCKER_DESKTOP" != 1 ]; then
+      warn "This Docker isn't Docker Desktop. OpenShell's WSL 2 support is listed with Docker Desktop."
+    fi
+  fi
+  unset -f fatal
+  return 0
+}
+
 # ---------------------------------------------------------------- setup wizard
 cmd_setup() {
   banner
@@ -190,16 +260,14 @@ cmd_setup() {
   load_settings
 
   step "1/7  Checking your computer"
-  local os arch; os="$(uname -s)"; arch="$(uname -m)"
-  case "$os/$arch" in
-    Darwin/arm64) ok "macOS on Apple Silicon" ;;
-    Darwin/*) bad "Intel Macs aren't supported by OpenShell."; hint "ScamShell's checker still works: ./scamshell try"; exit 1 ;;
-    Linux/*) if grep -qi microsoft /proc/version 2>/dev/null; then warn "WSL2 works, but OpenShell support there is experimental."; else ok "Linux $arch"; fi ;;
-    *) warn "Untested system: $os $arch" ;;
-  esac
   have "$PY" && ok "Python 3 ($("$PY" -c 'import sys;print("%d.%d"%sys.version_info[:2])'))" || die "Python 3 is needed: https://www.python.org/downloads/"
-  if have docker && docker info >/dev/null 2>&1; then ok "Docker is running"
-  else bad "Docker isn't running."; hint "Install Docker Desktop (Mac) or Docker Engine 28+ (Linux), start it, then rerun setup."; exit 1; fi
+  check_platform setup
+  if [ "$PLATFORM_FATAL" = 1 ]; then
+    say ""
+    bad "Fix the ✗ lines above, then run ./scamshell setup again."
+    hint "ScamShell's checker still works without the sandbox: ./scamshell try \"message\""
+    exit 1
+  fi
 
   step "2/7  OpenClaw"
   if have openclaw; then ok "OpenClaw $(openclaw --version 2>/dev/null | head -1)"
@@ -219,13 +287,24 @@ cmd_setup() {
   step "3/7  OpenShell sandbox"
   if have openshell; then ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
   else
-    bad "The OpenShell CLI isn't installed."
-    hint "Install it from NVIDIA's guide: https://docs.nvidia.com/openshell/latest"
-    hint "Then start a local gateway and rerun ./scamshell setup."
-    exit 1
+    warn "The OpenShell CLI isn't installed."
+    say "  NVIDIA's installer adds the openshell command and starts a local gateway (it may ask for sudo)."
+    if yes_no "Install OpenShell now with NVIDIA's official installer?" Y; then
+      curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh | sh
+      export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+      have openshell || die "OpenShell installed but isn't on your PATH yet. Open a new terminal and rerun setup."
+      ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
+    else
+      hint "Install guide: https://docs.nvidia.com/openshell/latest/about/installation"
+      die "The sandbox is ScamShell's third lock; install OpenShell, then rerun setup."
+    fi
   fi
-  if openshell gateway list 2>/dev/null | grep -q '\*'; then ok "OpenShell gateway selected"
-  else warn "No active OpenShell gateway."; hint "Start one (see NVIDIA's guide), then: openshell gateway select <name>"; fi
+  if openshell status >/dev/null 2>&1; then ok "OpenShell gateway answering"
+  else
+    warn "The OpenShell gateway isn't answering."
+    hint "Linux: systemctl --user restart openshell-gateway   macOS: brew services restart openshell"
+    hint "Then check with: openshell status"
+  fi
   if openclaw plugins list 2>/dev/null | grep -qi openshell; then ok "OpenShell plugin installed"
   else
     if yes_no "Install OpenClaw's OpenShell plugin (@openclaw/openshell-sandbox)?" Y; then
@@ -348,7 +427,7 @@ cmd_doctor() {
   load_settings
   step "Basics"
   have "$PY" && ok "Python 3" || { bad "Python 3 missing"; problems=$((problems+1)); }
-  if have docker && docker info >/dev/null 2>&1; then ok "Docker running"; else bad "Docker not running"; hint "Start Docker Desktop / dockerd"; problems=$((problems+1)); fi
+  check_platform doctor; problems=$((problems+PLATFORM_PROBLEMS))
   "$PY" -m unittest discover -s "$REPO/skills/scam-check/tests" >/dev/null 2>&1 && ok "Checker self-test passes" || { bad "Checker self-test failed"; hint "Run ./scamshell test for details"; problems=$((problems+1)); }
 
   step "OpenClaw"
@@ -366,8 +445,8 @@ cmd_doctor() {
   step "OpenShell (lock 3)"
   if have openshell; then
     ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
-    openshell gateway list 2>/dev/null | grep -q '\*' && ok "Gateway selected" || { bad "No active OpenShell gateway"; hint "openshell gateway select <name>"; problems=$((problems+1)); }
-  else bad "OpenShell CLI missing"; hint "https://docs.nvidia.com/openshell/latest"; problems=$((problems+1)); fi
+    openshell status >/dev/null 2>&1 && ok "OpenShell gateway answering" || { bad "OpenShell gateway not answering"; hint "Linux: systemctl --user restart openshell-gateway   macOS: brew services restart openshell"; problems=$((problems+1)); }
+  else bad "OpenShell CLI missing"; hint "./scamshell setup installs it, or see https://docs.nvidia.com/openshell/latest/about/installation"; problems=$((problems+1)); fi
   if [ -f "$POLICY_DST" ]; then
     local perm; perm="$(ls -l "$POLICY_DST" | cut -c1-10)"
     case "$perm" in -rw-r--r--|-rw-------|-r--r--r--) ok "Policy installed, not writable by others" ;; *) bad "Policy permissions are $perm"; hint "chmod 644 $POLICY_DST"; problems=$((problems+1)) ;; esac

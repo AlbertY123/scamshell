@@ -51,9 +51,9 @@ curl -fsSL https://raw.githubusercontent.com/AlbertY123/scamshell/main/install.s
 
 That downloads ScamShell and starts a wizard that walks you through each step in plain words, checking as it goes and asking before it installs or changes anything:
 
-1. Checks your computer (Python, Docker, a supported system).
+1. Checks your computer (Python, Docker 28+, Linux Landlock, a supported system).
 2. Installs or finds OpenClaw, and makes sure your AI model key works.
-3. Finds NVIDIA OpenShell and adds OpenClaw's OpenShell plugin.
+3. Installs NVIDIA OpenShell with NVIDIA's own installer if it's missing, and adds OpenClaw's OpenShell plugin.
 4. Asks your country, so advice and report lines fit where you live.
 5. Connects a Telegram bot (you make it with @BotFather in a minute).
 6. Installs ScamShell, starts it, and pairs your Telegram account.
@@ -63,7 +63,22 @@ If anything goes wrong later, `./scamshell doctor` says exactly what's broken an
 
 <!-- GIF: ./scamshell setup run, start to finish (docs/media/setup.gif) -->
 
-**You need:** a Linux computer (x86_64 or arm64) or an Apple Silicon Mac, with Docker; an AI model key for OpenClaw; and Telegram. OpenShell doesn't support Intel Macs, and Windows (WSL2) is experimental.
+**You need:** a Linux computer (x86_64 or arm64) or an Apple Silicon Mac, with Docker; an AI model key for OpenClaw; and Telegram. OpenShell doesn't support Intel Macs.
+
+### On Windows (WSL 2)
+
+NVIDIA lists OpenShell on WSL 2 with Docker Desktop as experimental, and the wizard tells you plainly if your setup can't work.
+
+1. In PowerShell: `wsl --install -d Ubuntu-24.04`, then `wsl --update` (OpenShell needs a kernel with Landlock, Linux 6.2 or newer).
+2. Install Docker Desktop and turn on **Settings > Resources > WSL integration** for Ubuntu.
+3. Open Ubuntu and run the install line above from your Linux home folder (`cd ~`), not from `/mnt/c`, which is slow and breaks file permissions.
+4. Run `./scamshell doctor`. It names any line that can't work and what to do about it.
+
+If WSL won't cooperate, a free Linux server works just as well and keeps ScamShell running when your laptop is shut.
+
+### On a free cloud server (Oracle Always Free, arm64)
+
+[docs/deploy-oracle.md](docs/deploy-oracle.md) walks through an Ubuntu 24.04 Arm server on Oracle's free tier: SSH, Docker, setup, running ScamShell as a service, and connecting Gmail over an SSH tunnel. Your keys stay on the server.
 
 ## What it does
 

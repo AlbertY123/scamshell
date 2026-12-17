@@ -61,15 +61,40 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def _open_browser(url: str) -> bool:
+    """Open the sign-in page. Under WSL, use the Windows browser; on a server, print it."""
+    try:
+        with open("/proc/version", encoding="utf-8", errors="replace") as fh:
+            wsl = "microsoft" in fh.read().lower()
+    except OSError:
+        wsl = False
+    if wsl:
+        import shutil
+        import subprocess
+        ps = shutil.which("powershell.exe")
+        if ps and "'" not in url:
+            try:
+                subprocess.run([ps, "-NoProfile", "-Command", f"Start-Process '{url}'"],
+                               check=True, timeout=20, capture_output=True)
+                return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and sys.platform.startswith("linux") and not wsl:
+        return False  # no desktop here (for example an SSH session): print the link instead
+    return webbrowser.open(url)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Connect ScamShell Inbox Guard to Gmail")
     ap.add_argument("--client", required=True, help="path to the Desktop app OAuth client JSON from Google Cloud")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--no-browser", action="store_true", help="print the link instead of opening a browser")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SCAMSHELL_OAUTH_PORT", "0")),
+                    help="fixed local port for Google's redirect (use with an SSH tunnel on a server)")
     a = ap.parse_args()
 
     client_id, client_secret = load_client(a.client)
-    server = http.server.HTTPServer(("127.0.0.1", 0), _Catcher)
+    server = http.server.HTTPServer(("127.0.0.1", a.port), _Catcher)
     redirect = f"http://127.0.0.1:{server.server_port}/"
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -85,8 +110,14 @@ def main() -> int:
     print("   ScamShell's sandbox blocks sending, trashing and deleting.\n")
     t = threading.Thread(target=server.handle_request, daemon=True)
     t.start()
-    if a.no_browser or not webbrowser.open(url):
+    if a.no_browser or not _open_browser(url):
         print("Open this link in your browser:\n\n" + url + "\n")
+        if os.environ.get("SSH_CONNECTION"):
+            port = server.server_port
+            print(f"You're on a server over SSH. Google sends you back to 127.0.0.1:{port} on this server,\n"
+                  f"so first open a second terminal on your own computer and run:\n\n"
+                  f"    ssh -N -L {port}:127.0.0.1:{port} <you>@<server address>\n\n"
+                  "Keep it open, then open the link. (docs/deploy-oracle.md explains this.)\n")
     else:
         print("Your browser should open. If it doesn't, open this link:\n\n" + url + "\n")
     print("Waiting for you to approve in the browser...")
