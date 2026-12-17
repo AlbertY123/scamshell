@@ -90,12 +90,13 @@ if [ -z "$INST" ]; then
       INST="$(printf '%s\n' "$out" | grep -o 'ocid1\.instance[^" ]*' | tail -1)"; break
     else
       printf '%s\n' "$out" | grep -qi "capacity" && { note "No free Arm capacity in $AD right now."; continue; }
+      printf '%s\n' "$out" | grep -q "TooManyRequests" && { note "Oracle asked us to slow down; waiting before the next try."; sleep 120; continue; }
       printf '%s\n' "$out" >&2; exit 1
     fi
   done
   [ -n "$INST" ] && break
   [ "$(date +%s)" -lt "$DEADLINE" ] || break
-  note "Trying again in 60 seconds (until $(date -d @"$DEADLINE" +%H:%M))…"; sleep 60
+  note "Trying again in 3 minutes (until $(date -d @"$DEADLINE" +%H:%M))…"; sleep 180
   done
   [ -n "$INST" ] || { echo "Oracle has no free Arm capacity in your region right now. Run this again later (it picks up where it stopped), or keep retrying with SCAMSHELL_RETRY_MINUTES=120." >&2; exit 1; }
 fi
