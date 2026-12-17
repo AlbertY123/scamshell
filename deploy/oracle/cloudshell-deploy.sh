@@ -17,12 +17,14 @@
 # yourself on the VM with ./scamshell setup.
 #
 # Settings (optional): SCAMSHELL_VM_NAME (default scamshell), SCAMSHELL_OCPUS (2),
-# SCAMSHELL_MEM_GB (12), OCI_COMPARTMENT (default: your root compartment).
+# SCAMSHELL_MEM_GB (12), SCAMSHELL_RETRY_MINUTES (0: keep retrying when Oracle has no
+# free Arm capacity, for this many minutes), OCI_COMPARTMENT (default: your root compartment).
 set -euo pipefail
 
 NAME="${SCAMSHELL_VM_NAME:-scamshell}"
 OCPUS="${SCAMSHELL_OCPUS:-2}"
 MEM="${SCAMSHELL_MEM_GB:-12}"
+RETRY_MIN="${SCAMSHELL_RETRY_MINUTES:-0}"
 SHAPE=VM.Standard.A1.Flex
 TENANCY="${OCI_TENANCY:-}"
 [ -n "$TENANCY" ] || { echo "Run this in Oracle Cloud Shell (OCI_TENANCY isn't set)." >&2; exit 1; }
@@ -75,7 +77,10 @@ if [ -z "$INST" ]; then
         --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC --all \
         --query 'data[?!contains("display-name", `Minimal`)] | [0].id' --raw-output)"
   [ -n "$IMG" ] && [ "$IMG" != null ] || { echo "Couldn't find an Ubuntu 24.04 Arm image." >&2; exit 1; }
-  for AD in $(oci iam availability-domain list -c "$TENANCY" --query 'data[].name' --raw-output | jq -r '.[]'); do
+  ADS="$(oci iam availability-domain list -c "$TENANCY" --query 'data[].name' --raw-output | jq -r '.[]')"
+  DEADLINE=$(( $(date +%s) + RETRY_MIN * 60 ))
+  while :; do
+  for AD in $ADS; do
     note "Trying $AD…"
     if out="$(oci compute instance launch -c "$COMP" --availability-domain "$AD" --display-name "$NAME" \
           --shape "$SHAPE" --shape-config "{\"ocpus\":$OCPUS,\"memoryInGBs\":$MEM}" \
@@ -88,7 +93,11 @@ if [ -z "$INST" ]; then
       printf '%s\n' "$out" >&2; exit 1
     fi
   done
-  [ -n "$INST" ] || { echo "Oracle has no free Arm capacity in your region right now. Run this again later; it picks up where it stopped." >&2; exit 1; }
+  [ -n "$INST" ] && break
+  [ "$(date +%s)" -lt "$DEADLINE" ] || break
+  note "Trying again in 60 seconds (until $(date -d @"$DEADLINE" +%H:%M))…"; sleep 60
+  done
+  [ -n "$INST" ] || { echo "Oracle has no free Arm capacity in your region right now. Run this again later (it picks up where it stopped), or keep retrying with SCAMSHELL_RETRY_MINUTES=120." >&2; exit 1; }
 fi
 IP="$(oci compute instance list-vnics --instance-id "$INST" --query 'data[0]."public-ip"' --raw-output)"
 ok "VM $NAME running at $IP"
