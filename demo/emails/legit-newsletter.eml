@@ -1,0 +1,15 @@
+From: "Riverside Library" <news@riversidelibrary.example>
+To: you@example.com
+Subject: Summer reading club starts Monday
+Date: Fri, 12 Dec 2026 09:00:00 +1100
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=riversidelibrary.example; dkim=pass header.d=riversidelibrary.example; dmarc=pass
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<div style="display:none;max-height:0;overflow:hidden">Sign-ups are open for kids and teens this summer.</div>
+<p>Hi there,</p>
+<p>Our summer reading club starts Monday. Pick up a reading log at the front desk, and the makerspace is open late on Thursdays.</p>
+<p>See the full program at <a href="https://riversidelibrary.example/summer">riversidelibrary.example/summer</a>.</p>
+<p>You're getting this because you joined our mailing list. <a href="https://riversidelibrary.example/unsubscribe">Unsubscribe</a></p>
+</body></html>

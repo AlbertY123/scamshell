@@ -33,7 +33,7 @@ Forward or paste into WhatsApp (or Telegram, which is easier to set up for testi
 • Matches the "parcel fee" scam pattern (very common this week)
 
 What to do: don't tap the link. If you did enter card details, call your bank on the number on the back of your card.
-Report it: forward to 0429 999 888 (Australia Post) · scamwatch.gov.au
+Report it: scamwatch.gov.au
 ```
 
 - Three verdicts only: 🔴 **Likely scam**, 🟡 **Be careful** (can't verify, take a step to check), 🟢 **No red flags found**. It never says "100% safe".

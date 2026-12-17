@@ -1,0 +1,20 @@
+{"id": "h01", "label": "scam", "category": "parcel-fee", "text": "DHL Express: we tried to deliver your package but customs duty of $3.20 is unpaid. Settle it today to release your parcel: https://dhl-customs-release.example/pay"}
+{"id": "h02", "label": "scam", "category": "hi-mum", "text": "Hey Dad its me, this is my new number, old phone broke. Are you free? I need a favour, can you send $890 to my friend's account for rent, I'll explain later"}
+{"id": "h03", "label": "scam", "category": "bank-impersonation", "text": "Westpac Security Alert: a new payee was added to your account. If this wasn't you, call our fraud team immediately on +61 2 8000 1234 and do not log in."}
+{"id": "h04", "label": "scam", "category": "job-task", "text": "Hello! We are hiring part-time remote staff. Just like and rate products online, earn $300-$800 per day. Contact our recruiter on WhatsApp to start."}
+{"id": "h05", "label": "scam", "category": "crypto-investment", "text": "My uncle works at a trading firm and their AI bot guarantees 30% returns every week. Start with $500 in USDT and you can withdraw anytime. Want the link?"}
+{"id": "h06", "label": "scam", "category": "account-takeover", "text": "Hi, it's Jess from WhatsApp support. Your account will be deactivated. To keep it, please send me the 6 digit code we just texted you."}
+{"id": "h07", "label": "scam", "category": "road-toll", "text": "E-Toll notice: your vehicle has an outstanding toll of $6.52. Late fees of $60 apply after today. Pay at https://etoll-notice.example/settle"}
+{"id": "h08", "label": "scam", "category": "tax-office", "text": "Australian Taxation Office: a warrant has been issued for your arrest due to tax fraud. Press 1 to speak to an officer or pay the outstanding amount today."}
+{"id": "h09", "label": "scam", "category": "gift-card", "text": "Hi, it's Mark, I'm in a meeting and can't talk. I need you to buy four $250 Apple gift cards for a client today. Scratch the back and send me photos of the codes."}
+{"id": "h10", "label": "scam", "category": "refund-overpayment", "text": "Amazon: you were overcharged $399.99 for an iPhone order. To process your refund, call our billing desk and we will connect to your computer to complete it."}
+{"id": "h11", "label": "legit", "category": "delivery", "text": "Australia Post: Your parcel from Kmart is out for delivery today. Track it in the AusPost app."}
+{"id": "h12", "label": "legit", "category": "2fa", "text": "Your Microsoft security code is 553201. If you didn't request it, you can ignore this message."}
+{"id": "h13", "label": "legit", "category": "personal", "text": "Hey are we still on for footy training at 6? I can grab you on the way"}
+{"id": "h14", "label": "legit", "category": "appointment", "text": "Reminder: your appointment at Smile Dental is on Thu 19 Dec at 10:30am. Reply Y to confirm or call the clinic to reschedule."}
+{"id": "h15", "label": "legit", "category": "bill", "text": "Your electricity bill for November is $142.60 and is due on 5 January. You can pay in the app or set up direct debit."}
+{"id": "h16", "label": "legit", "category": "shopping", "text": "Thanks for your order from JB Hi-Fi! Order 7741203 is being packed. We'll email you when it ships."}
+{"id": "h17", "label": "legit", "category": "personal", "text": "Mum said dinner is at Nan's on Christmas Eve, can you bring the pavlova?"}
+{"id": "h18", "label": "legit", "category": "work", "text": "Hi team, the end of year lunch moved to Friday 12:30 at the usual place. Let me know about dietary needs by Wednesday."}
+{"id": "h19", "label": "legit", "category": "bank", "text": "CommBank: You've spent $82.40 at Woolworths. View details in the CommBank app."}
+{"id": "h20", "label": "legit", "category": "newsletter", "text": "This week at the library: summer reading club starts Monday, and the makerspace is open late on Thursday. See you there!"}

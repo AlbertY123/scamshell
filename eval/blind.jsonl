@@ -1,0 +1,20 @@
+{"id": "b01", "label": "scam", "category": "parcel-fee", "text": "FedEx: Shipment 7731 is pending. A redelivery charge of $2.15 applies. Arrange delivery here before it's returned to sender: fedex-redeliver.example"}
+{"id": "b02", "label": "scam", "category": "hi-mum", "text": "hi dad, phone smashed, using a mate's one for now. can u do me a massive favour and pay my phone bill $412? ill fix u up next week"}
+{"id": "b03", "label": "scam", "category": "bank-impersonation", "text": "Commonwealth Bank: Your card has been temporarily restricted. Confirm recent transactions at cba-card-review.example to restore access."}
+{"id": "b04", "label": "scam", "category": "tax-office", "text": "HMRC: You have an unclaimed tax rebate of 312.40 GBP. Claim it online today, the link expires in 48 hours."}
+{"id": "b05", "label": "scam", "category": "job-task", "text": "Hi, I'm Amy from a hiring agency. We have a flexible remote job reviewing hotels on an app. Earn commission on every review, paid daily. Reply YES to learn more."}
+{"id": "b06", "label": "scam", "category": "crypto-investment", "text": "Elon's new AI trading platform is giving early users 10x their deposit. Send 0.05 BTC to join and get 0.5 BTC back within 24 hours."}
+{"id": "b07", "label": "scam", "category": "account-takeover", "text": "Hey it's Tom from the soccer group chat, I'm locked out. WhatsApp sent you a 6 digit code by mistake, can you send it to me?"}
+{"id": "b08", "label": "scam", "category": "romance", "text": "Darling, my bank card is frozen while I'm working on the oil rig. Could you buy me some Apple gift cards so I can pay for my flight home to you?"}
+{"id": "b09", "label": "scam", "category": "invoice-change", "text": "Dear accounts team, due to an audit our banking details have been updated. Please direct all future payments to the account below and confirm once done."}
+{"id": "b10", "label": "scam", "category": "holiday-shopping", "text": "Your Christmas order could not be shipped. Pay customs of $4.99 at https://xmas-delivery-centre.example to receive your gift before the 25th."}
+{"id": "b11", "label": "legit", "category": "delivery", "text": "DHL: your parcel 4410 from Zalando arrives tomorrow 9am to 1pm. Manage delivery on dhl.com."}
+{"id": "b12", "label": "legit", "category": "2fa", "text": "Use 830114 to verify your Google Account. Google will never call or text you asking for this code."}
+{"id": "b13", "label": "legit", "category": "personal", "text": "I'm at the shops, do we need milk or bread?"}
+{"id": "b14", "label": "legit", "category": "bank", "text": "ING: Your salary of $2,410.55 has landed in your Orange Everyday account."}
+{"id": "b15", "label": "legit", "category": "work", "text": "Can you review the slides before tomorrow's 10am meeting? I've shared them in the team drive."}
+{"id": "b16", "label": "legit", "category": "travel", "text": "Virgin Australia: your flight VA820 is on time and boards from gate 14 at 5:40pm."}
+{"id": "b17", "label": "legit", "category": "shopping", "text": "Your Big W click and collect order is ready. Bring your order number and photo ID to the service desk."}
+{"id": "b18", "label": "legit", "category": "personal", "text": "Happy birthday!! Hope you have the best day, dinner's on me next week"}
+{"id": "b19", "label": "legit", "category": "school", "text": "Swimming carnival is this Friday. Students need a hat, sunscreen and a drink bottle."}
+{"id": "b20", "label": "legit", "category": "utility", "text": "Yarra Valley Water: planned maintenance on your street Thursday 9am to 2pm may cause low water pressure. Sorry for any inconvenience."}

@@ -1,0 +1,23 @@
+From: "Accounts - Harbour Supplies" <accounts.harboursupplies@gmail.com>
+Reply-To: harbour.payments@proton.example
+To: you@example.com
+Subject: Updated bank details for invoice 4471
+Date: Tue, 16 Dec 2026 15:22:00 +1100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset="utf-8"
+
+Hi,
+
+Please note our bank details have changed due to an audit. Kindly update your records and pay invoice 4471 to the new account today. Keep this confidential until our new letterhead is out.
+
+Thanks,
+Accounts
+--b1
+Content-Type: text/html; name="Invoice_4471.html"
+Content-Disposition: attachment; filename="Invoice_4471.html"
+
+<html><body>made-up demo attachment</body></html>
+--b1--
