@@ -32,7 +32,7 @@ COMP="${OCI_COMPARTMENT:-$TENANCY}"
 KEY="$HOME/.ssh/scamshell_rsa"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 
-B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; N=$'\033[0m'
+B=$'\033[1m'; G=$'\033[32m'; N=$'\033[0m'
 step() { printf '\n%s▶ %s%s\n' "$B" "$*" "$N"; }
 ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 note() { printf '  %s\n' "$*"; }
@@ -89,8 +89,8 @@ if [ -z "$INST" ]; then
           --wait-for-state RUNNING --max-wait-seconds 1200 --query data.id --raw-output 2>&1)"; then
       INST="$(printf '%s\n' "$out" | grep -o 'ocid1\.instance[^" ]*' | tail -1)"; break
     else
-      printf '%s\n' "$out" | grep -qi "capacity" && { note "No free Arm capacity in $AD right now."; continue; }
-      printf '%s\n' "$out" | grep -q "TooManyRequests" && { note "Oracle asked us to slow down; waiting before the next try."; sleep 120; continue; }
+      grep -qi "capacity" <<<"$out" && { note "No free Arm capacity in $AD right now."; continue; }
+      grep -q "TooManyRequests" <<<"$out" && { note "Oracle asked us to slow down; waiting before the next try."; sleep 120; continue; }
       printf '%s\n' "$out" >&2; exit 1
     fi
   done
@@ -118,13 +118,13 @@ CFG
 ok "Added 'ssh $NAME' to Cloud Shell"
 
 step "Waiting for SSH"
-for i in $(seq 1 60); do ssh -o ConnectTimeout=5 -o BatchMode=yes "$NAME" true 2>/dev/null && break; sleep 5; done
+for _ in $(seq 1 60); do ssh -o ConnectTimeout=5 -o BatchMode=yes "$NAME" true 2>/dev/null && break; sleep 5; done
 ssh -o BatchMode=yes "$NAME" true || { echo "The VM isn't answering on SSH yet. Run this script again in a minute." >&2; exit 1; }
 ok "Connected"
 
 step "Copying ScamShell to the VM"
 tar czf - -C "$REPO" --exclude=.git --exclude='__pycache__' . | ssh "$NAME" 'mkdir -p ~/scamshell && tar xzf - -C ~/scamshell'
-ok "~/scamshell on the VM"
+ok "ScamShell copied to the VM (in its home folder)"
 
 step "Installing Docker, NVIDIA OpenShell and OpenClaw on the VM"
 ssh -t "$NAME" 'bash ~/scamshell/deploy/oracle/vm-setup.sh'

@@ -3,46 +3,54 @@
 Inbox Guard reads new mail every 15 minutes, judges it, and adds a ScamShell label. It can't send,
 reply, trash or delete: OpenShell blocks those requests at the network layer.
 
-Google requires you to make your own OAuth client for this. It takes about five minutes, once.
-
-## 1. Make a Google Cloud project and turn on the Gmail API
-
-1. Go to [console.cloud.google.com](https://console.cloud.google.com/) and sign in with the Google account whose mail you want protected.
-2. Create a project (any name, for example `scamshell`).
-3. Open **APIs & Services → Library**, search for **Gmail API**, and press **Enable**.
-
-## 2. Set up the consent screen
-
-1. Open **APIs & Services → OAuth consent screen** (Google may call it **Google Auth Platform**).
-2. Choose **External**, give the app a name (`ScamShell`) and your email as the support and developer contact.
-3. Under **Audience** (or **Test users**), add your own Gmail address.
-
-Leaving the app in **Testing** is fine for personal use. One catch: Google expires sign-ins for
-apps in Testing after 7 days, so you'd rerun step 4 weekly. Doctor tells you when that happens.
-To avoid it, set the publishing status to **In production**. Google will then show an
-"unverified app" warning on the sign-in screen, which is expected for a personal client.
-
-## 3. Create the client
-
-1. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**.
-2. Application type: **Desktop app**. Name: `ScamShell`.
-3. Press **Download JSON**. Keep the file private; don't put it in the repo.
-
-## 4. Sign in
+## One command
 
 ```bash
 ./scamshell gmail
 ```
 
-The wizard asks for the JSON file, opens your browser, and you approve. The sign-in is saved to
-`~/.config/scamshell/gmail-token.json`, readable only by you. The wizard then hands it to NVIDIA
-OpenShell as the `scamshell-gmail` provider and attaches that provider to Inbox Guard's sandbox
-and no other. OpenShell's gateway keeps the refresh token and mints short-lived access tokens;
-the sandbox only ever sees a placeholder, and OpenShell adds the real token only to Gmail's read
-and label requests. If Inbox Guard's sandbox is ever rebuilt, run `./scamshell gmail --attach`.
+That's the whole setup. The first time, ScamShell walks you through four Google pages, opening
+each one in your browser and naming the button to press. When you download the client file at the
+end, ScamShell spots it in your Downloads folder (on WSL, your Windows Downloads folder too), keeps
+a private copy, and opens Google's sign-in. You approve, and you're done.
+
+1. **Make a project** named `scamshell`.
+2. **Enable the Gmail API** for it.
+3. **Set up the sign-in screen**: app name `ScamShell`, your email, audience **External**. Then
+   on **Audience**, press **Publish app**. Without that, Google keeps the app in Testing and ends
+   its sign-ins every 7 days. Google then shows a "Google hasn't verified this app" screen when you
+   sign in; that's expected for an app only you use. Press **Advanced**, then **Go to ScamShell**.
+4. **Create a client** of type **Desktop app** and press **Download JSON**.
+
+Use the Google account whose mail you want protected for all four.
+
+After the first time, `./scamshell gmail` goes straight to the sign-in, because the client is saved
+at `~/.config/scamshell/gmail-client.json` (only you can read it).
+
+### Why there's a Google step at all
+
+Reading Gmail is a "restricted" permission at Google. An app may only ask for it through an OAuth
+client that belongs to a Google Cloud project, and a client shared by everyone who installs
+ScamShell would need Google's paid security assessment first. So each person makes their own
+client, once. Google offers no command for making a personal client, which is why ScamShell can
+open the pages for you but can't press the buttons.
+
+Gmail's other route, IMAP with an app password, was ruled out on purpose. An app password is a
+full key to the mailbox: it can send and delete mail, and it would have to sit inside the sandbox,
+because OpenShell can only swap a placeholder for a real secret in web requests, not in an IMAP
+login. The OAuth route keeps the real token outside the sandbox, as below.
+
+## Where the sign-in goes
+
+The sign-in is saved to `~/.config/scamshell/gmail-token.json`, readable only by you. ScamShell
+then hands it to NVIDIA OpenShell as the `scamshell-gmail` provider and attaches that provider to
+Inbox Guard's sandbox and no other. OpenShell's gateway keeps the refresh token and mints
+short-lived access tokens; the sandbox only ever sees a placeholder, and OpenShell adds the real
+token only to Gmail's read and label requests. If Inbox Guard's sandbox is ever rebuilt, run
+`./scamshell gmail --attach`.
 
 To disconnect at any time: remove ScamShell at [myaccount.google.com/permissions](https://myaccount.google.com/permissions),
-delete that file, and remove the provider with `openshell provider delete scamshell-gmail`.
+delete `~/.config/scamshell/gmail-token.json` and `gmail-client.json`, and remove the provider with `openshell provider delete scamshell-gmail`.
 
 ## What the labels mean
 

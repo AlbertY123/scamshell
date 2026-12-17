@@ -74,16 +74,18 @@ No keyboard (a script, CI or a pipe)? `./scamshell setup --yes` takes the defaul
 
 ScamShell needs an **API key**, not the app sign-in you use for ChatGPT, Claude or Gemini. Get one from your provider's developer site (the wizard prints the link), then run `./scamshell model` or let setup ask. The key goes straight into OpenClaw for every ScamShell agent, never onto the command line or into this repo. The wizard checks the model name matches the provider, then sends a test question to make sure it answers. To change provider or model later, run `./scamshell model` again.
 
-If the wizard or doctor says OpenClaw's saved keys need moving (`AUTH_PROFILE_MIGRATION_REQUIRED`), run these yourself. Doctor can't move the keys while the gateway is running, so stop it first:
+Older OpenClaw installs can leave old saved-key files behind (`auth-profiles.json`, `auth.json` or `credentials/oauth.json`). Once your key is saved in OpenClaw's new store, those files are harmless: OpenClaw ignores them and prints a note about them, and ScamShell doesn't count that note as a problem. They only matter if OpenClaw refuses to save or use the key because of them. Then the wizard stops and prints the exact steps, which you run yourself, because they stop OpenClaw and change its own files:
 
 ```bash
 openclaw gateway stop --force   # stop the gateway so doctor can open OpenClaw's state
 openclaw gateway status         # check it no longer shows the gateway running
-openclaw doctor --fix           # move the keys to the new store
-./scamshell setup               # starts the gateway again with ScamShell's settings
+openclaw doctor --fix           # move the old keys into the new store
+./scamshell setup               # starts the gateway again and tests the model
 ```
 
-ScamShell won't run these for you, because they stop OpenClaw and change its own files.
+If doctor leaves the files in place, the wizard lists them with a `mv` command that sets each one aside (renamed, not deleted), and step 4 then asks for your API key again.
+
+If OpenClaw's own doctor lists `skill_workshop` under "Fix now" for the `scamshell` or `inbox_guard` agents, leave it. ScamShell turns Skill Workshop off for those agents on purpose, so an agent that reads scam messages all day can never save a "skill" from one.
 
 ### On Windows (WSL 2)
 
@@ -225,7 +227,7 @@ The fresh-set row is the honest one. The rules missed a marketplace overpayment 
 ./scamshell model             # change the AI provider, key or model
 ./scamshell family            # see and change carers and the people they look after
 ./scamshell keys              # add free link-reputation keys (kept by OpenShell, not the sandbox)
-./scamshell gmail             # connect Gmail to Inbox Guard (OpenShell holds the sign-in)
+./scamshell gmail             # connect Gmail: opens Google's pages, finds the download, signs in
 ./scamshell gmail --attach    # re-attach Gmail to Inbox Guard's sandbox after it was rebuilt
 ./scamshell demo              # the security demo
 ./scamshell demo carer        # what a carer sees, offline

@@ -22,7 +22,7 @@ patterns=(
 )
 # Known, deliberate addresses: a made-up scammer in a demo email, and a public reporting address.
 allow='accounts\.harboursupplies@gmail\.com|report@phishing\.gov\.uk'
-bad_paths='(^|/)(\.openclaw|\.scamshell|settings\.env|gmail-token\.json|client_secret_[^/]*\.json|telegram-bot-token|auth-profiles\.json)($|/)'
+bad_paths='(^|/)(\.openclaw|\.scamshell|settings\.env|gmail-token\.json|gmail-client\.json|client_secret_[^/]*\.json|telegram-bot-token|auth-profiles\.json)($|/)'
 
 hits=0
 for f in "${files[@]}"; do

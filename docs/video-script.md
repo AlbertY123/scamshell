@@ -4,7 +4,7 @@ Round 1's build winners all showed the agent working in screenshots, and only on
 
 **Before you record**
 
-- If setup ever stopped at OpenClaw's key store: `openclaw gateway stop --force`, `openclaw gateway status`, `openclaw doctor --fix`, then `./scamshell setup`.
+- If setup stops at OpenClaw's old saved-key files, run the steps it prints (stop the gateway, `openclaw doctor --fix`, and if the files are still there, the `mv` lines it shows), then `./scamshell setup`.
 - Run `./scamshell keys` (optional) and `./scamshell gmail`, so OpenShell holds the keys and the sandbox map has something to show.
 - Run `./scamshell doctor --sandbox` until everything is green.
 - Use a throwaway Gmail account and a Telegram account you're happy to show. Blur or crop any real names, numbers or addresses.

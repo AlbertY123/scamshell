@@ -25,6 +25,7 @@ SS_HOME="${SCAMSHELL_HOME:-$HOME/.scamshell}"
 CFG_DIR="$HOME/.config/scamshell"
 POLICY_DST="$CFG_DIR/openshell-policy.yaml"
 TOKEN_FILE="$CFG_DIR/gmail-token.json"
+CLIENT_FILE="$CFG_DIR/gmail-client.json"
 SETTINGS="$SS_HOME/settings.env"
 LOG="$SS_HOME/logs"
 PY="${PYTHON:-python3}"
@@ -777,30 +778,44 @@ for p in (d.get("auth") or {}).get("providers") or []:
 print("nokey", m)'
 }
 
-# OpenClaw keeps an older key store until "openclaw doctor --fix" moves it. Until then every model
-# call can fail with AUTH_PROFILE_MIGRATION_REQUIRED, so look for that with OpenClaw's read-only doctor.
-auth_migration_needed() {
-  run_t 240 openclaw doctor --json 2>/dev/null | "$PY" -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(1)
-for f in d.get("findings") or []:
-    text = " ".join(str(f.get(k, "")) for k in ("checkId", "message", "fixHint")).lower()
-    if "auth_profile_migration" in text or ("auth" in text and ("migrat" in text or "legacy" in text or "relocat" in text)):
-        sys.exit(0)
-sys.exit(1)'
+# OpenClaw 2026.12 moved saved keys from JSON files into SQLite. While an agent's new key store
+# is EMPTY and an old key file (auth-profiles.json, auth.json, credentials/oauth.json) is still
+# there, OpenClaw refuses model calls with AuthProfileMigrationRequiredError. Once a key is saved
+# in the new store, OpenClaw only warns that the old files are ignored ("retired auth profile
+# files are ignored by runtime", which still carries the code AUTH_PROFILE_MIGRATION_REQUIRED).
+# So ScamShell never refuses to save the key because of the old files, and only a real test
+# question, read from OpenClaw's JSON result, decides whether they still block anything.
+openclaw_state_dir() { printf '%s' "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}"; }
+
+old_key_files() {  # prints OpenClaw's old key files that still exist (names only, never contents)
+  local st f; st="$(openclaw_state_dir)"
+  for f in "$st"/agents/*/agent/auth-profiles.json "$st"/agents/*/agent/auth.json \
+           "${OPENCLAW_OAUTH_DIR:-$st/credentials}/oauth.json"; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+  done
+  return 0
 }
-auth_migration_help() {
-  bad "OpenClaw's saved keys need a one-time move to its new key store before models can answer."
-  hint "OpenClaw's doctor can't do the move while the gateway is running, so run these yourself, in order:"
+
+old_keys_help() {  # old_keys_help [what OpenClaw said]: the old key files really block the model
+  local files f stamp
+  bad "OpenClaw is refusing to use the AI model until its old saved-key files are moved."
+  [ -n "${1:-}" ] && hint "OpenClaw says: $1"
+  files="$(old_key_files)"
+  hint "Run these yourself, in order. They stop OpenClaw, and doctor needs it stopped to move the files:"
   hint "  1.  openclaw gateway stop --force     stops the gateway so doctor can open OpenClaw's state"
   hint "  2.  openclaw gateway status           check that it no longer shows the gateway running"
-  hint "  3.  openclaw doctor --fix             moves the keys"
-  hint "  4.  ./scamshell setup                 starts the gateway again with ScamShell's settings"
-  hint "If doctor still says the state database is busy, close any terminal that is running"
-  hint "'openclaw gateway', or stop it with:  pkill -f 'openclaw.*gateway'   then repeat steps 2 to 4."
+  hint "  3.  openclaw doctor --fix             moves the old keys into the new store and archives the files"
+  hint "  4.  ./scamshell setup                 starts the gateway again and pastes your key if it's needed"
+  if [ -n "$files" ]; then
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    hint "These old files are still there:"
+    while IFS= read -r f; do hint "      $f"; done <<<"$files"
+    hint "If doctor --fix finishes and they're still there, set them aside (nothing is deleted), then do step 4:"
+    while IFS= read -r f; do hint "      mv \"$f\" \"$f.set-aside-$stamp\""; done <<<"$files"
+    hint "Step 4 asks for your API key again, so have it ready."
+  fi
+  hint "If doctor says the state database is busy, the gateway is still running: close any terminal"
+  hint "running 'openclaw gateway', or stop it with:  pkill -f 'openclaw.*gateway'   then repeat 2 to 4."
   hint "ScamShell doesn't run these for you, because they stop OpenClaw and change its own files."
 }
 
@@ -811,11 +826,44 @@ leftover_bad_model() {
     | awk -F/ '$1 == $2 { print; exit }'
 }
 
-probe_model() {  # probe_model PROVIDER: ask the provider a test question through OpenClaw
-  gateway_up || return 2
-  run_t 180 openclaw models status --probe --probe-provider "$1" --agent scamshell >"$LOG/probe.log" 2>&1 || return 1
-  ! grep -Eqi 'invalid|unauthori[sz]ed|401|403|fail|MIGRATION_REQUIRED|no route-compatible' "$LOG/probe.log"
+probe_model() {  # probe_model PROVIDER: ask the provider a real test question through OpenClaw
+  # 0 answered | 1 didn't answer | 3 old key files block it | 4 couldn't reach it (network, timeout)
+  # What OpenClaw reported goes in $LOG/probe.txt. The gateway isn't needed: the CLI asks directly.
+  local rc=0
+  run_t 180 openclaw models status --probe --probe-provider "$1" --agent scamshell --json \
+    >"$LOG/probe.json" 2>"$LOG/probe.log" || rc=$?
+  "$PY" - "$1" "$LOG/probe.json" "$LOG/probe.log" "$rc" >"$LOG/probe.txt" <<'PY'
+import json, re, sys
+prov, out_path, err_path, rc = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+out = open(out_path, encoding="utf-8", errors="replace").read()
+err = open(err_path, encoding="utf-8", errors="replace").read()
+def clean(t):
+    return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", t).split())[:240]
+results = []
+try:
+    d = json.loads(out[out.index("{"):])
+    results = [r for r in ((d.get("auth") or {}).get("probes") or {}).get("results") or []
+               if r.get("provider") == prov]
+except Exception:
+    pass
+if any(r.get("status") == "ok" for r in results):
+    print("ok"); sys.exit(0)
+# The real refusal, not the warning that old files are merely ignored.
+texts = [str(r.get("error") or "") for r in results] + (out + "\n" + err).splitlines()
+for line in texts:
+    low = line.lower()
+    if "requires legacy credential migration" in low or "authprofilemigrationrequirederror" in low:
+        print(clean(line)); sys.exit(3)
+if results:
+    r = results[0]
+    print(clean(f"{r.get('status')}: {r.get('error') or ''}"))
+    sys.exit(4 if r.get("status") in ("timeout", "rate_limit") else 1)
+print("OpenClaw ran no test for " + prov + (" (exit code " + rc + ")" if rc != "0" else ""))
+sys.exit(1)
+PY
 }
+
+probe_said() { cat "$LOG/probe.txt" 2>/dev/null; }
 
 all_agents_ready() {  # prints the agents that aren't ready, e.g. " inbox_guard(nokey)"
   local a st m out=""
@@ -834,7 +882,6 @@ valid_model_ref() {  # provider/model, and not the provider name twice (openai/o
 cmd_model() {
   [ "${1:-}" = "--in-setup" ] || banner
   local st m notready leftover rc
-  if auth_migration_needed; then auth_migration_help; return 1; fi
   leftover="$(leftover_bad_model scamshell || true)"
   [ -n "$leftover" ] && { warn "OpenClaw still has a broken model name saved: $leftover (the provider's name twice)."
     hint "Picking a model below replaces the default. If OpenClaw still mentions it, see: openclaw models status"; }
@@ -842,15 +889,15 @@ cmd_model() {
   notready="$(all_agents_ready)"
   if [ "$st" = ready ] && [ -z "$notready" ] && [ "${1:-}" = "--in-setup" ]; then
     rc=0; probe_model "${m%%/*}" || rc=$?
-    if [ "$rc" = 0 ]; then
-      skip "AI model $m answers, with a key for every ScamShell agent"
-      hint "To change it later: ./scamshell model"
-      return 0
-    elif [ "$rc" = 2 ]; then
-      skip "AI model $m with a key for every ScamShell agent (not tested yet: the gateway isn't up)"
-      return 0
-    fi
-    warn "$m has a saved key, but ${m%%/*} didn't answer a test question."; show_log "$LOG/probe.log" 6
+    case "$rc" in
+      0) skip "AI model $m answers, with a key for every ScamShell agent"
+         hint "To change it later: ./scamshell model"; return 0 ;;
+      3) old_keys_help "$(probe_said)"; return 1 ;;
+      4) skip "AI model $m with a key for every ScamShell agent"
+         warn "Couldn't reach ${m%%/*} for a test question just now: $(probe_said)"
+         hint "Check the internet connection. ./scamshell doctor tests it again."; return 0 ;;
+    esac
+    warn "$m has a saved key, but ${m%%/*} didn't answer a test question."; hint "OpenClaw says: $(probe_said)"
     interactive || { hint "Run ./scamshell model in a terminal to paste the key again."; return 1; }
     say "  Let's set the key again."
   elif [ "$st" = ready ] && [ -n "$notready" ]; then
@@ -902,16 +949,27 @@ cmd_model() {
   else
     [ "${#key}" -ge 20 ] || warn "That key looks short. If it doesn't work, copy it again from your $prov account."
     local a saved=0
+    rm -f "$LOG"/key-*.log
     for a in main $AGENTS scamshell_redteam; do
       run_t 90 openclaw config get "agents.entries.$a" >/dev/null 2>&1 || [ "$a" = main ] || continue
-      if printf '%s\n' "$key" | run_t 120 openclaw models auth paste-api-key --provider "$prov" --agent "$a" >"$LOG/key.log" 2>&1; then
+      if printf '%s\n' "$key" | run_t 120 openclaw models auth paste-api-key --provider "$prov" --agent "$a" >"$LOG/key-$a.log" 2>&1; then
         saved=$((saved+1))
-      elif [ "$a" != main ]; then
-        bad "Couldn't save the key for the $a agent."; show_log "$LOG/key.log" 5
+      elif [ "$a" = main ]; then
+        # ScamShell's agents can fall back to main's keys, so say so, but carry on.
+        warn "Couldn't save the key for OpenClaw's main agent too."; show_log "$LOG/key-$a.log" 5
+      else
+        bad "Couldn't save the key for the $a agent."; show_log "$LOG/key-$a.log" 5
       fi
     done
     key=""
-    [ "$saved" -gt 0 ] && ok "Key saved in OpenClaw ($saved agents)" || { bad "The key wasn't saved."; return 1; }
+    # An empty new key store plus an old key file makes OpenClaw refuse to save the key at all.
+    local refused
+    # Only ScamShell's own agents count here: main is optional, and a refusal there is warned above.
+    refused="$(for a in $AGENTS; do cat "$LOG/key-$a.log" 2>/dev/null; done \
+      | grep -i 'requires legacy credential migration' \
+      | sed 's/\x1b\[[0-9;]*m//g; s/^\[[^]]*\] //' | tr -s ' ' | cut -c1-240 | head -n1 || true)"
+    if [ -n "$refused" ]; then old_keys_help "$refused"; return 1; fi
+    if [ "$saved" -gt 0 ]; then ok "Key saved in OpenClaw ($saved agents)"; else bad "The key wasn't saved."; return 1; fi
   fi
 
   run_t 90 openclaw models set "$model" >"$LOG/model-set.log" 2>&1 || { bad "Couldn't set the model."; show_log "$LOG/model-set.log"; return 1; }
@@ -930,16 +988,17 @@ PY
   if [ -z "$bad_agents" ]; then ok "AI model $model ready for ScamShell and Inbox Guard"
   else bad "The model isn't ready for:$bad_agents"; hint "openclaw models status --agent scamshell"; return 1; fi
 
-  if gateway_up; then
-    if probe_model "$prov"; then
-      ok "$prov answered a test question"
-    elif grep -q 'MIGRATION_REQUIRED' "$LOG/probe.log" 2>/dev/null; then
-      auth_migration_help; return 1
-    else
-      warn "Couldn't confirm the key with $prov just now."; show_log "$LOG/probe.log" 6
-      hint "If the key is wrong, run ./scamshell model again. A new key can take a minute to work."
-    fi
-  fi
+  rc=0; probe_model "$prov" || rc=$?
+  case "$rc" in
+    0) ok "$prov answered a test question"
+       if [ -n "$(old_key_files)" ]; then hint "OpenClaw still has old key files, now ignored. 'openclaw doctor --fix' archives them."; fi ;;
+    3) old_keys_help "$(probe_said)"; return 1 ;;
+    4) warn "Couldn't reach $prov for a test question just now: $(probe_said)"
+       hint "Check the internet connection. ./scamshell doctor tests it again." ;;
+    *) warn "$prov didn't answer a test question. OpenClaw says: $(probe_said)"
+       hint "If the key is wrong, run ./scamshell model again. A new key can take a minute to work." ;;
+  esac
+  return 0
 }
 
 # ---------------------------------------------------------------- Telegram
@@ -1201,6 +1260,86 @@ inbox_schedules() {
 }
 
 # ---------------------------------------------------------------- gmail
+# Google lets an app read Gmail only through an OAuth client that a Google Cloud project owns.
+# A client shipped inside ScamShell would need Google's paid security review (Gmail is a
+# "restricted" scope), so each person makes their own, once. ScamShell opens each page and
+# picks up the downloaded file by itself; after that, reconnecting is a single sign-in.
+open_page() {  # open_page URL: opens it in the browser, or prints it
+  "$PY" "$REPO/scripts/gmail_login.py" --open "$1" >/dev/null 2>&1 || say "     Open: ${B}$1${N}"
+}
+
+download_dirs() {
+  local d
+  # The home folder too, for a file copied to a server.
+  for d in "$HOME/Downloads" /mnt/c/Users/*/Downloads "$HOME"; do [ -d "$d" ] && printf '%s\n' "$d"; done
+  return 0
+}
+
+newest_client_json() {  # newest_client_json [NEWER_THAN_FILE] -> path of the newest Google client file
+  local d f best="" ref="${1:-}"
+  while IFS= read -r d; do
+    for f in "$d"/client_secret_*.json; do
+      [ -f "$f" ] || continue
+      [ -n "$ref" ] && ! [ "$f" -nt "$ref" ] && continue
+      { [ -z "$best" ] || [ "$f" -nt "$best" ]; } && best="$f"
+    done
+  done < <(download_dirs)
+  [ -n "$best" ] && printf '%s' "$best"
+}
+
+is_desktop_client() { "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "installed" in d and d["installed"].get("client_id") else 1)' "$1" 2>/dev/null; }
+
+keep_client() {  # keep_client FILE: saves a private copy, so a later reconnect needs no file
+  is_desktop_client "$1" || { bad "That file isn't a 'Desktop app' client: $1"; hint "Make one of type Desktop app (step 4 of ./scamshell gmail) and download it."; return 1; }
+  mkdir -p "$CFG_DIR"; chmod 700 "$CFG_DIR"
+  install -m 600 "$1" "$CLIENT_FILE"
+  ok "Google client saved for ScamShell (only you can read it)"
+}
+
+wait_for_client() {  # watches the Downloads folders for a new client file, up to 10 minutes
+  local ref="$1" f i=0
+  printf '  %sWaiting for the downloaded file (press Ctrl+C to stop)...%s\n' "$D" "$N" >&2
+  while [ "$i" -lt 300 ]; do
+    f="$(newest_client_json "$ref")" && [ -n "$f" ] && { printf '%s' "$f"; return 0; }
+    sleep 2; i=$((i+1))
+  done
+  return 1
+}
+
+gmail_client() {  # makes sure CLIENT_FILE holds a Desktop app client
+  if [ -f "$CLIENT_FILE" ] && is_desktop_client "$CLIENT_FILE"; then
+    skip "Google client already saved, so this is just the sign-in"; return 0
+  fi
+  local f
+  f="$(newest_client_json || true)"
+  if [ -n "$f" ] && is_desktop_client "$f" && yes_no "Use the Google client file in your Downloads ($(basename "$f"))?" Y; then
+    keep_client "$f"; return
+  fi
+  interactive || { bad "Connecting Gmail needs you at the keyboard and a browser."; return 1; }
+  say "  Google makes everyone create their own free app key for Gmail. It's a one-time job of"
+  say "  about 5 minutes. ScamShell opens each page; you press the buttons named here."
+  say "  Use the Google account whose mail you want protected."
+  local ref; ref="$(mktemp)"
+  say ""; say "  ${B}1 of 4${N}  Make a project: name it ${B}scamshell${N}, press ${B}Create${N}."
+  open_page "https://console.cloud.google.com/projectcreate"
+  ask "Press Enter when the project is made" "" >/dev/null
+  say "  ${B}2 of 4${N}  Check the scamshell project is picked at the top, then press ${B}Enable${N} for the Gmail API."
+  open_page "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
+  ask "Press Enter when it says the API is enabled" "" >/dev/null
+  say "  ${B}3 of 4${N}  Press ${B}Get started${N}: app name ${B}ScamShell${N}, your email, audience ${B}External${N}, your email again, ${B}Create${N}."
+  say "         Then open ${B}Audience${N} and press ${B}Publish app${N}. (Without that, Google ends the sign-in every 7 days.)"
+  open_page "https://console.cloud.google.com/auth/overview"
+  ask "Press Enter when that's done" "" >/dev/null
+  say "  ${B}4 of 4${N}  Press ${B}Create client${N}, type ${B}Desktop app${N}, name ${B}ScamShell${N}, ${B}Create${N}, then ${B}Download JSON${N}."
+  open_page "https://console.cloud.google.com/auth/clients"
+  if f="$(wait_for_client "$ref")"; then rm -f "$ref"; ok "Found $(basename "$f")"; keep_client "$f"; return; fi
+  rm -f "$ref"
+  f="$(ask "Couldn't spot the download. Path to the client JSON file:" "")"
+  f="${f/#\~/$HOME}"
+  [ -f "$f" ] || { bad "File not found: ${f:-nothing typed}"; hint "Run ./scamshell gmail again when you have it."; return 1; }
+  keep_client "$f"
+}
+
 cmd_gmail() {
   if [ "${1:-}" = "--attach" ]; then
     banner; step "Hand Gmail to OpenShell and attach it to Inbox Guard's sandbox"
@@ -1209,12 +1348,10 @@ cmd_gmail() {
   fi
   [ "${1:-}" = "--in-setup" ] || banner
   step "Connect Gmail (read and label only)"
-  say "  You need a Google OAuth client file of type 'Desktop app'."
-  say "  Five-minute guide: ${B}docs/gmail-setup.md${N}"
-  local f; f="$(ask "Path to the downloaded client JSON:" "$(ls -t "$HOME"/Downloads/client_secret_*.json /mnt/c/Users/*/Downloads/client_secret_*.json 2>/dev/null | head -1)")"
-  f="${f/#\~/$HOME}"
-  [ -f "$f" ] || { bad "File not found: $f"; return 1; }
-  "$PY" "$REPO/scripts/gmail_login.py" --client "$f" --out "$TOKEN_FILE" || return 1
+  gmail_client || return 1
+  "$PY" "$REPO/scripts/gmail_login.py" --client "$CLIENT_FILE" --out "$TOKEN_FILE" || {
+    hint "Sign-in didn't finish. Run ./scamshell gmail again; your Google client is saved, so it goes straight to sign-in."
+    return 1; }
 
   # Whose inbox is it? Their carers hear about likely scams in it.
   local ids names n=0 pick line
@@ -1363,6 +1500,8 @@ cmd_doctor() {
     if gateway_up; then ok "Gateway running"; else bad "Gateway not running"; gateway_failed; problems=$((problems+1)); fi
     run_t 120 openclaw config validate >/dev/null 2>&1 && ok "Settings valid" || { bad "OpenClaw's settings have errors"; hint "openclaw config validate"; problems=$((problems+1)); }
     if run_t 120 openclaw config get agents.entries.scamshell >/dev/null 2>&1; then ok "ScamShell agents installed"
+      hint "Skill Workshop is off for ScamShell's agents on purpose, so an agent that reads scams can't save"
+      hint "\"skills\" from them. OpenClaw's own doctor may list skill_workshop under \"Fix now\": leave those."
     else bad "ScamShell agents missing"; hint "Run ./scamshell setup"; problems=$((problems+1)); fi
     for a in $AGENTS; do
       read -r st m <<<"$(model_status "$a")"
@@ -1373,19 +1512,18 @@ cmd_doctor() {
         *) bad "Couldn't read $a's model"; hint "openclaw models status --agent $a"; problems=$((problems+1)) ;;
       esac
     done
-    if auth_migration_needed; then auth_migration_help; problems=$((problems+1))
-    else
-      local leftover; leftover="$(leftover_bad_model scamshell || true)"
-      [ -n "$leftover" ] && { warn "OpenClaw still has a broken model name saved: $leftover"; hint "./scamshell model, then check: openclaw models status"; }
-      read -r st m <<<"$(model_status scamshell)"
-      if [ "$st" = ready ]; then
-        local prc=0; probe_model "${m%%/*}" || prc=$?
-        case "$prc" in
-          0) ok "${m%%/*} answered a test question" ;;
-          2) : ;;  # gateway already reported above
-          *) bad "${m%%/*} didn't answer a test question"; show_log "$LOG/probe.log" 6; hint "./scamshell model"; problems=$((problems+1)) ;;
-        esac
-      fi
+    local leftover; leftover="$(leftover_bad_model scamshell || true)"
+    [ -n "$leftover" ] && { warn "OpenClaw still has a broken model name saved: $leftover"; hint "./scamshell model, then check: openclaw models status"; }
+    read -r st m <<<"$(model_status scamshell)"
+    if [ "$st" = ready ]; then
+      local prc=0; probe_model "${m%%/*}" || prc=$?
+      case "$prc" in
+        0) ok "${m%%/*} answered a test question"
+           if [ -n "$(old_key_files)" ]; then hint "OpenClaw still has old key files, now ignored. 'openclaw doctor --fix' archives them."; fi ;;
+        3) old_keys_help "$(probe_said)"; problems=$((problems+1)) ;;
+        4) warn "Couldn't reach ${m%%/*} for a test question: $(probe_said)" ;;
+        *) bad "${m%%/*} didn't answer a test question. OpenClaw says: $(probe_said)"; hint "./scamshell model"; problems=$((problems+1)) ;;
+      esac
     fi
     if run_t 120 openclaw config get agents.entries.scamshell.models 2>/dev/null | has '"openclaw"'; then
       ok "ScamShell's turns run in OpenClaw's own runtime (inside the tool limits)"

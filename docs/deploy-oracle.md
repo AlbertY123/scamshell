@@ -104,12 +104,12 @@ Check after a reboot (`sudo reboot`, wait a minute, SSH back in):
 
 Google's sign-in sends you back to `127.0.0.1` on the machine running the sign-in. On a VM that's the VM, not your laptop, so use an SSH tunnel:
 
-1. Copy your Google OAuth client file to the VM: `scp -i path/to/your-key client_secret.json ubuntu@YOUR_VM_IP:~/`
+1. Copy your Google OAuth client file to the VM: `scp -i path/to/your-key client_secret_*.json ubuntu@YOUR_VM_IP:~/`
 2. On the VM: `SCAMSHELL_OAUTH_PORT=8765 ./scamshell gmail`
 3. On your own computer, in a second terminal: `ssh -i path/to/your-key -N -L 8765:127.0.0.1:8765 ubuntu@YOUR_VM_IP`
 4. Open the link the VM printed in your browser and approve. The tunnel carries Google's answer back to the VM.
 
-Delete the client file from your home folder afterwards if you like; ScamShell keeps what it needs in `~/.config/scamshell`.
+If you haven't made a Google client yet, run step 2 without step 1: ScamShell shows the Google pages to open on your laptop (see [gmail-setup.md](gmail-setup.md)); then copy the downloaded file to the VM as in step 1. ScamShell finds a `client_secret_*.json` in your home folder by itself and keeps a private copy in `~/.config/scamshell`, so you can delete the original afterwards.
 
 ## Keep your secrets on the server
 

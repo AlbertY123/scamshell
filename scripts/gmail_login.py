@@ -86,12 +86,19 @@ def _open_browser(url: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Connect ScamShell Inbox Guard to Gmail")
-    ap.add_argument("--client", required=True, help="path to the Desktop app OAuth client JSON from Google Cloud")
+    ap.add_argument("--client", help="path to the Desktop app OAuth client JSON from Google Cloud")
+    ap.add_argument("--open", metavar="URL", help="only open this https link in your browser, then exit")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--no-browser", action="store_true", help="print the link instead of opening a browser")
     ap.add_argument("--port", type=int, default=int(os.environ.get("SCAMSHELL_OAUTH_PORT", "0")),
                     help="fixed local port for Google's redirect (use with an SSH tunnel on a server)")
     a = ap.parse_args()
+    if a.open:
+        if not a.open.startswith("https://"):
+            return 2
+        return 0 if _open_browser(a.open) else 1
+    if not a.client:
+        ap.error("--client is required")
 
     client_id, client_secret = load_client(a.client)
     server = http.server.HTTPServer(("127.0.0.1", a.port), _Catcher)
