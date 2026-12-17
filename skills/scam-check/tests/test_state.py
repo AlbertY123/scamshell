@@ -68,7 +68,7 @@ class StateTests(unittest.TestCase):
     def test_family_lookup(self):
         with open(self.family, "w", encoding="utf-8") as fh:
             json.dump({"channel": "telegram", "members": [
-                {"name": "Albert", "id": "111", "role": "guardian"},
+                {"name": "Sam", "id": "111", "role": "guardian"},
                 {"name": "Mum", "id": "222", "role": "protected", "share_alerts": True},
                 {"name": "Dad", "id": "333", "role": "protected", "share_alerts": False},
             ]}, fh)

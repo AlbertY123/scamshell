@@ -3,7 +3,20 @@
 **OpenClaw Challenge Round 2 · Track: All I Want for Clawmas · Also going for: North Pole Security (NVIDIA OpenShell) Award**
 Submissions close **Dec 23, 11:59 PM PST = Thu Dec 24, 6:59 PM Melbourne time.**
 
-Status: draft for Albert's approval. Nothing below is built yet except the starter repo layout.
+Status (Dec 17): built, not yet run end to end on real OpenClaw. This plan is the original design; where they differ, the README is current.
+
+| Piece | State |
+|---|---|
+| Checker, AI-judge rules, hard floor, playbooks | ✅ built, 44 tests |
+| Telegram chat agent, "I already clicked", sender memory, Family Circle | ✅ built (state: 8 tests) |
+| Inbox Guard (Gmail read and label, floor enforced in code) | ✅ built, 7 tests against a fake Gmail |
+| Weekly digest | ✅ built |
+| `scamshell` command: try, setup wizard, doctor, family, gmail, demo, eval-ai, update; one-line installer | ✅ built, scripts tested against a stand-in `openclaw` |
+| Security demo (hijacked agent inside OpenShell, poisoned email, readable denial log) | ✅ built, stub-tested |
+| Eval: four sets, 127 made-up messages, rules and AI runners | ✅ built; AI score needs Albert's model key |
+| README, threat model, video script, DEV post draft | ✅ written |
+| WhatsApp channel | Not built. Telegram is the default; WhatsApp is optional through OpenClaw. |
+| Real run on Albert's laptop, video, screenshots, making the repo public, publishing | ⏳ Albert |
 
 ---
 

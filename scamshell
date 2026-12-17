@@ -134,8 +134,23 @@ with os.fdopen(fd, "w", encoding="utf-8") as fh:
 PY
 }
 
+check_bindings() {
+  # OpenClaw replaces arrays on a patch, so ScamShell's bindings replace any you already had.
+  local current
+  current="$(openclaw config get bindings 2>/dev/null || true)"
+  case "$(printf '%s' "$current" | tr -d ' \n\t')" in ""|"[]"|"null"|"undefined") return 0 ;; esac
+  if printf '%s' "$current" | grep -q 'agentId' && ! printf '%s' "$current" | grep -o 'agentId[^,}]*' | grep -vq 'scamshell'; then
+    return 0  # only ScamShell's own bindings are there
+  fi
+  printf '%s\n' "$current" > "$SS_HOME/bindings-before-scamshell.txt"
+  warn "OpenClaw already routes some chats to another agent. ScamShell will route Telegram to itself,"
+  warn "which replaces those routes. A copy of them is in $SS_HOME/bindings-before-scamshell.txt"
+  yes_no "Go ahead?" N
+}
+
 apply_config() {
   render_patch
+  check_bindings || { warn "Stopped before changing OpenClaw. Nothing was changed."; return 1; }
   if ! openclaw config patch --file "$SS_HOME/openclaw-patch.json5" --dry-run >/tmp/scamshell-patch.log 2>&1; then
     bad "OpenClaw didn't accept the ScamShell settings:"; sed 's/^/    /' /tmp/scamshell-patch.log | tail -20
     return 1
