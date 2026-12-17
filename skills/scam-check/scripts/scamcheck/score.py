@@ -1,9 +1,15 @@
-"""Turn the separate checks into one score and a verdict floor.
+"""Turn the separate checks into evidence for the agent.
 
-The verdict here is a *floor*, not the final word. The agent reads the whole message
-and may raise the verdict (for example a cleverly worded scam with no obvious
-signals), but it is told never to lower a red floor. That way a prompt-injected or
-over-trusting model can't talk a known scam down to green.
+The checker does not make the verdict. The AI agent does, after reading the whole
+message and asking follow-up questions where needed. This module gives it two things:
+
+* ``rule_hint``: what the rules alone would say (red, amber or green). It is a hint the
+  agent weighs, and the baseline the eval compares the agent against.
+* ``verdict_floor``: ``red`` only when there is hard evidence (a known-malicious link,
+  a request for a one-time code, gift cards, a "safe account", remote access, or text
+  aimed at an AI). The agent may never give a lower verdict than a red floor, so a
+  prompt-injected or over-trusting model can't talk a known scam down. Otherwise the
+  floor is ``none`` and the agent decides.
 """
 from __future__ import annotations
 
@@ -134,9 +140,15 @@ def combine(signals: list[dict], url_reports: list[dict], lookups: dict | None =
 
     score = min(100, points)
     if hard_flags or score >= RED_AT:
-        floor = "red"
+        hint = "red"
     elif score >= AMBER_AT:
-        floor = "amber"
+        hint = "amber"
     else:
-        floor = "green"
-    return {"score": score, "verdict_floor": floor, "hard_flags": sorted(set(hard_flags)), "combo_reasons": reasons}
+        hint = "green"
+    return {
+        "score": score,
+        "rule_hint": hint,
+        "verdict_floor": "red" if hard_flags else "none",
+        "hard_flags": sorted(set(hard_flags)),
+        "combo_reasons": reasons,
+    }

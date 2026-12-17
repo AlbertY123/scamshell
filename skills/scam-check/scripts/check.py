@@ -7,7 +7,7 @@ Examples:
   python3 check.py --eml suspicious.eml --online --pretty
 
 Prints one JSON report on stdout. Exit code 0 always means the check ran; read
-"verdict_floor" for the result. Exit code 2 means bad arguments or unreadable input.
+"rule_hint" (rules only) and "verdict_floor" (red only on hard evidence). Exit code 2 means bad arguments or unreadable input.
 """
 from __future__ import annotations
 

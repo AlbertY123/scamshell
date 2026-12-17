@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Score the deterministic checker on a labelled set of made-up messages.
+"""Score the rules-only baseline on a labelled set of made-up messages.
+
+This measures the checker's ``rule_hint`` alone, with no AI. The live agent makes the
+real verdict; eval/run_ai_eval.py scores that. Keeping both shows what the AI adds.
 
   python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl
   python3 eval/run_eval.py eval/dataset.jsonl --show-misses
 
-A scam counts as caught when the checker's floor is red or amber.
-A legit message counts as a false alarm when the floor is red or amber.
+A scam counts as caught when the rule hint is red or amber.
+A legit message counts as a false alarm when the rule hint is red or amber.
 """
 from __future__ import annotations
 
@@ -31,7 +34,7 @@ def run(path: str, show_misses: bool) -> dict:
                 rep = check_email(fh.read(), r.get("country"))
         else:
             rep = check_text(r["text"], r.get("country"))
-        floor = rep["verdict_floor"]
+        floor = rep["rule_hint"]
         tally[r["label"]][floor] += 1
         wrong = (r["label"] == "scam" and floor == "green") or (r["label"] == "legit" and floor != "green")
         if wrong:

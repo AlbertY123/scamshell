@@ -141,23 +141,26 @@ class SignalTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     def test_parcel_scam_is_red(self):
         rep = check_text("AusPost: parcel on hold. Pay $1.99 redelivery fee within 12 hours: https://auspost-redeliver.example/pay")
-        self.assertEqual(rep["verdict_floor"], "red")
+        self.assertEqual(rep["rule_hint"], "red")
         self.assertIn("parcel-fee", rep["matched_playbooks"])
-        self.assertEqual(rep["label"], "🔴 Likely scam")
+        self.assertEqual(rep["rule_hint_label"], "🔴 Likely scam")
+        # No hard evidence here, so the AI decides: no floor.
+        self.assertEqual(rep["verdict_floor"], "none")
 
     def test_legit_tracking_text_is_green(self):
         rep = check_text("Australia Post: Your parcel will be delivered today. Track at https://auspost.com.au/mypost/track/")
-        self.assertEqual(rep["verdict_floor"], "green")
-        self.assertEqual(rep["label"], "🟢 No red flags found")
+        self.assertEqual(rep["rule_hint"], "green")
+        self.assertEqual(rep["verdict_floor"], "none")
 
-    def test_hard_flag_forces_red_regardless_of_score(self):
+    def test_hard_flag_sets_red_floor_regardless_of_score(self):
         rep = check_text("what's the code")
         self.assertEqual(rep["verdict_floor"], "red")
+        self.assertEqual(rep["rule_hint"], "red")
         self.assertIn("asks_for_code", rep["hard_flags"])
 
     def test_report_shape(self):
         rep = check_text("hello")
-        for key in ("version", "input_kind", "verdict_floor", "label", "score", "hard_flags", "signals",
+        for key in ("version", "input_kind", "verdict_floor", "rule_hint", "rule_hint_label", "score", "hard_flags", "signals",
                     "urls", "phones", "emails", "amounts", "matched_playbooks", "advice", "lookups"):
             self.assertIn(key, rep)
         self.assertEqual(rep["lookups"], "skipped (offline)")
@@ -169,7 +172,7 @@ class ReportTests(unittest.TestCase):
 
     def test_long_input_is_capped(self):
         rep = check_text("a " * 500_000)
-        self.assertEqual(rep["verdict_floor"], "green")
+        self.assertEqual(rep["rule_hint"], "green")
 
 
 class EmailTests(unittest.TestCase):
@@ -189,13 +192,14 @@ class EmailTests(unittest.TestCase):
 
     def test_invoice_change(self):
         rep = self.load("invoice-change.eml")
-        self.assertEqual(rep["verdict_floor"], "red")
+        self.assertEqual(rep["rule_hint"], "red")
         self.assertIn("bank_details_change", ids(rep))
         self.assertIn("risky_attachment", ids(rep))
 
     def test_newsletter_hidden_preheader_is_fine(self):
         rep = self.load("legit-newsletter.eml")
-        self.assertEqual(rep["verdict_floor"], "green")
+        self.assertEqual(rep["rule_hint"], "green")
+        self.assertEqual(rep["verdict_floor"], "none")
 
 
 class CliTests(unittest.TestCase):

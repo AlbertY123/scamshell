@@ -93,14 +93,15 @@ def _finish(kind: str, text_for_brands: str, signals: list[dict], ex, country: s
         lookups = lookup_all([r["url"] for r in url_reports if not r["is_official"]], domains)
 
     result = combine(signals, url_reports, lookups)
-    floor = result["verdict_floor"]
+    hint = result["rule_hint"]
     signals = sorted(signals, key=lambda s: _SEV_ORDER.get(s["severity"], 5))
     adv = _advice.for_country(country)
     report = {
         "version": VERSION,
         "input_kind": kind,
-        "verdict_floor": floor,
-        "label": LABELS[floor],
+        "verdict_floor": result["verdict_floor"],
+        "rule_hint": hint,
+        "rule_hint_label": LABELS[hint],
         "score": result["score"],
         "hard_flags": result["hard_flags"],
         "signals": signals,
@@ -111,12 +112,13 @@ def _finish(kind: str, text_for_brands: str, signals: list[dict], ex, country: s
         "amounts": ex.amounts,
         "matched_playbooks": _playbooks(signals, url_reports),
         "advice": {
-            "next_step": _advice.NEXT_STEP[floor],
-            "if_clicked": _advice.CLICKED.get(floor),
+            "next_step": dict(_advice.NEXT_STEP),
+            "if_clicked": _advice.CLICKED["red"],
             **adv,
         },
         "lookups": lookups if lookups is not None else ("skipped (offline)" if not online else "no links"),
-        "note": "verdict_floor is a minimum. The agent may raise it after reading the message, but must never lower a red floor.",
+        "note": ("This is evidence, not a verdict. Read the message, weigh these findings and decide. "
+                 "rule_hint is what the rules alone say. If verdict_floor is red, the final verdict must be red."),
     }
     if extra:
         report.update(extra)
