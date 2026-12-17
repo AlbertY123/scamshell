@@ -1,0 +1,108 @@
+# ScamShell OpenShell sandbox policy (DRAFT, not yet tested).
+# Schema: NVIDIA OpenShell policy v1. Anything not allowed here is denied.
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc]
+  read_write: [/sandbox, /tmp]
+
+landlock:
+  compatibility: hard_requirement
+
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+
+network_policies:
+  domain_age:
+    name: domain-age-rdap
+    endpoints:
+      - host: rdap.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: read-only
+    binaries:
+      - path: /usr/bin/python3*
+
+  safe_browsing:
+    name: google-safe-browsing
+    endpoints:
+      - host: safebrowsing.googleapis.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: "/v4/threatMatches:find"
+    binaries:
+      - path: /usr/bin/python3*
+
+  urlhaus:
+    name: urlhaus
+    endpoints:
+      - host: urlhaus-api.abuse.ch
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: "/v1/url/"
+          - allow:
+              method: POST
+              path: "/v1/host/"
+    binaries:
+      - path: /usr/bin/python3*
+
+  gmail_read_and_label:
+    name: gmail-read-and-label
+    endpoints:
+      - host: gmail.googleapis.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: "/gmail/v1/users/me/messages/**"
+          - allow:
+              method: GET
+              path: "/gmail/v1/users/me/labels/**"
+          - allow:
+              method: POST
+              path: "/gmail/v1/users/me/messages/*/modify"
+          - allow:
+              method: POST
+              path: "/gmail/v1/users/me/labels"
+        deny_rules:
+          - method: "*"
+            path: "/gmail/v1/users/me/messages/send"
+          - method: "*"
+            path: "/gmail/v1/users/me/drafts/**"
+          - method: "*"
+            path: "/gmail/v1/users/me/messages/*/trash"
+          - method: DELETE
+            path: "/gmail/v1/users/me/messages/**"
+          - method: "*"
+            path: "/gmail/v1/users/me/messages/batchDelete"
+          - method: "*"
+            path: "/gmail/v1/users/me/settings/**"
+    binaries:
+      - path: /usr/bin/python3*
+
+  google_oauth_refresh:
+    name: google-oauth-refresh
+    endpoints:
+      - host: oauth2.googleapis.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: "/token"
+    binaries:
+      - path: /usr/bin/python3*

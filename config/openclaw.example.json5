@@ -1,0 +1,27 @@
+// ScamShell OpenClaw config (DRAFT). Merge into ~/.openclaw/openclaw.json. Never commit your real config.
+{
+  agents: {
+    ownership: "explicit",
+    entries: {
+      scamshell: {
+        workspace: "./workspace",
+        sandbox: { mode: "all", backend: "openshell", scope: "session", workspaceAccess: "ro" },
+        tools: { deny: ["web_fetch", "web_search", "browser", "gateway", "cron", "nodes"] },
+      },
+      inbox_guard: {
+        workspace: "./workspace-inbox",
+        sandbox: { mode: "all", backend: "openshell", scope: "session", workspaceAccess: "ro" },
+        tools: { deny: ["web_fetch", "web_search", "browser", "gateway", "cron", "nodes", "group:fs"] },
+      },
+    },
+  },
+  plugins: {
+    entries: {
+      openshell: {
+        enabled: true,
+        config: { from: "openclaw", mode: "remote", policy: "/ABSOLUTE/PATH/TO/scamshell/openshell/policy.yaml" },
+      },
+    },
+  },
+  // Channel bindings, allowlists, cron jobs and agent-to-agent limits: added during the build.
+}
