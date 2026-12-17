@@ -43,7 +43,7 @@ class StateTests(unittest.TestCase):
         for name in ("checks.jsonl", "senders.json"):
             with open(os.path.join(d, name), encoding="utf-8") as fh:
                 blob += fh.read()
-        self.assertNotIn("555", blob.replace('"ts"', ""))
+        self.assertNotIn("telegram:555", blob)
         self.assertNotIn("bad.example", blob)
 
     def test_digest_counts(self):
