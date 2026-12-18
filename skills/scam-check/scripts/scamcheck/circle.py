@@ -10,8 +10,10 @@ A user lists their carers in `carers`, and `consent` lists the carers they agree
 Each carer needs the person's own OK: a linked carer without it gets nothing, no alerts and no
 summaries. (Older files hold `consent: true/false`, which is read as "all linked carers" / "none".)
 
-family.json is written on the host by `./scamshell setup` or `./scamshell family`, and mounted
-read-only into the sandbox, so a scam message can never make itself someone's carer.
+family.json is written on the host by `./scamshell setup` or `./scamshell family`. The sandbox
+gets a copy as the SCAMSHELL_FAMILY_JSON environment value (scripts/sandbox_env.py), which
+nothing inside the sandbox can change for the next command, so a scam message can never make
+itself someone's carer.
 
   {
     "version": 2,

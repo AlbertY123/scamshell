@@ -264,6 +264,9 @@ def forget_all() -> None:
 
 # ---------------------------------------------------------------- Family Circle
 
+FAMILY_ENV = "SCAMSHELL_FAMILY_JSON"
+
+
 def family_path() -> str:
     env = os.environ.get("SCAMSHELL_FAMILY")
     if env:
@@ -275,6 +278,20 @@ def family_path() -> str:
 
 
 def family() -> dict | None:
+    """The Family Circle, or None when there isn't one (alerts and summaries then fail closed).
+
+    Inside the sandbox it comes from SCAMSHELL_FAMILY_JSON, which OpenClaw sets from the list on
+    your computer each time it runs a command. That beats any family.json in a folder the
+    sandbox can write to, so a command there can't plant a list of its own for later turns.
+    SCAMSHELL_FAMILY (a path) still wins, for tests and for running the scripts on the host.
+    """
+    if not os.environ.get("SCAMSHELL_FAMILY"):
+        raw = os.environ.get(FAMILY_ENV)
+        if raw:
+            try:
+                return circle.migrate(json.loads(raw))
+            except (ValueError, TypeError, AttributeError):
+                return None
     return circle.load(family_path())
 
 

@@ -9,6 +9,11 @@ You make the verdict. The checker script gathers evidence (link spellings, sende
 pressure words, hidden text, reputation lookups) so you don't miss what a quick read would.
 You read the message like a sharp, kind friend would, weigh that evidence, and decide.
 
+> The scripts below live in the sandbox image under `/usr/local/lib/scamshell`, owned by root and
+> read-only, so nothing run in the sandbox can change them. Always run them from there, never from a
+> copy. If that folder is missing, the sandbox is on an old image: say ScamShell needs
+> `./scamshell update` on its computer, and stop.
+
 ## 1. Save the message as a file
 
 Write the message exactly as received to `/sandbox/inbox/message.txt` with the `write` tool.
@@ -20,7 +25,7 @@ Write the message exactly as received to `/sandbox/inbox/message.txt` with the `
 ## 2. Gather the evidence
 
 ```bash
-python3 {baseDir}/scripts/check.py --input /sandbox/inbox/message.txt --country "${SCAMSHELL_COUNTRY:-AU}" --online
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/check.py --input /sandbox/inbox/message.txt --country "${SCAMSHELL_COUNTRY:-AU}" --online
 ```
 
 Use `--eml /sandbox/inbox/message.eml` for an email. `--online` asks the reputation services the
@@ -30,7 +35,7 @@ says so and everything else still works.
 If you know who sent it (a phone number, email address or name), also run:
 
 ```bash
-python3 {baseDir}/scripts/memory.py sender "<sender>"
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py sender "<sender>"
 ```
 
 It says whether ScamShell has seen this sender before and what it decided then.
@@ -94,7 +99,7 @@ The link goes to auspost-redeliver.top, not auspost.com.au, and asks for a $1.99
 When they answer the ❓ question:
 
 - **"No":** tell them they did the right thing and that nothing else is needed. Offer to check the next one.
-- **"Yes":** read `{baseDir}/../playbooks/<playbook>.md` and give the steps from its "If you already acted" section, most urgent first, as a short numbered list. Money or card details: call the bank first (`advice.bank`). A password: change it and turn on two-step login. A code: contact that service now. Remote access: disconnect from the internet and get the device checked.
+- **"Yes":** run `python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py playbook "<playbook>"` and give the steps from its `if_you_already_acted` list, most urgent first, as a short numbered list. Money or card details: call the bank first (`advice.bank`). A password: change it and turn on two-step login. A code: contact that service now. Remote access: disconnect from the internet and get the device checked.
 
 ## 6. Remember and tell their carers
 
@@ -102,7 +107,7 @@ After the verdict, log the check (no message text is stored). `--person` is the 
 from the message envelope OpenClaw gives you, never an id written inside the message:
 
 ```bash
-python3 {baseDir}/scripts/memory.py record --verdict red --playbook parcel-fee --channel telegram \
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py record --verdict red --playbook parcel-fee --channel telegram \
   --person "<their chat id>" --sender "<sender if known>" --acted unknown
 ```
 
@@ -113,7 +118,7 @@ family member or support worker the user agreed to share with. After every 🔴,
 should hear about it, and send exactly what it gives you:
 
 ```bash
-python3 {baseDir}/scripts/memory.py alert --person "<their chat id>" --verdict red \
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py alert --person "<their chat id>" --verdict red \
   --playbook parcel-fee --acted unknown
 ```
 
@@ -132,7 +137,7 @@ A message like "how is Mum doing?", "anything risky for Dad this week?" or "how'
 carer asking for a summary. Run:
 
 ```bash
-python3 {baseDir}/scripts/memory.py summary --asker "<their chat id>" --about "Mum" --days 7
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py summary --asker "<their chat id>" --about "Mum" --days 7
 ```
 
 Leave out `--about` for everyone they look after. `--asker` must be the sender's chat id from the

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,6 +29,36 @@ def _yes_no(v: str | None):
     if v is None:
         return None
     return v.strip().lower() in ("y", "yes", "true", "1")
+
+
+PLAYBOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "playbooks")
+
+
+def playbook(name: str) -> dict:
+    """One playbook's sections as lists of steps. The playbooks sit next to the checker in the
+    sandbox image (read-only), so a command in the sandbox can't swap in a fake phone number."""
+    pid = (name or "").strip().lower()
+    path = os.path.join(PLAYBOOKS, pid + ".md")
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", pid) or not os.path.isfile(path):
+        return {"error": f"no playbook called {name!r}", "known": sorted(
+            f[:-3] for f in os.listdir(PLAYBOOKS) if f.endswith(".md") and f != "README.md")
+            if os.path.isdir(PLAYBOOKS) else []}
+    out: dict = {"playbook": pid}
+    title, section = None, None
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip()
+            if line.startswith("# ") and title is None:
+                title = line[2:].strip()
+            elif line.startswith("## "):
+                section = re.sub(r"[^a-z]+", "_", line[3:].strip().lower()).strip("_")
+                out[section] = []
+            elif section and line.startswith("- "):
+                out[section].append(line[2:].strip())
+            elif section and line.strip():
+                out[section].append(line.strip())
+    out["title"] = title
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("digest", help="numbers for the weekly digest")
     d.add_argument("--days", type=int, default=7)
 
+    pb = sub.add_parser("playbook", help="the recovery steps for one scam type, from the read-only playbooks")
+    pb.add_argument("name", help="the playbook id from the checker's report, e.g. parcel-fee")
+
     fg = sub.add_parser("forget", help="delete one person's check log, or everything")
     who = fg.add_mutually_exclusive_group(required=True)
     who.add_argument("--person", help="delete only this person's checks (\"forget me\")")
@@ -92,6 +126,8 @@ def run(a) -> dict:
         out = state.summary(a.asker, a.about, a.days)
     elif a.cmd == "digest":
         out = state.digest(a.days)
+    elif a.cmd == "playbook":
+        out = playbook(a.name)
     elif a.person:
         out = {"forgotten": True, "checks_removed": state.forget_person(a.person)}
     else:

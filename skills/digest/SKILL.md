@@ -6,7 +6,7 @@ description: Write the weekly ScamShell digest (checks done, scams caught, one s
 # Weekly digest
 
 ```bash
-python3 {baseDir}/../scam-check/scripts/memory.py digest --days 7
+python3 /usr/local/lib/scamshell/skills/scam-check/scripts/memory.py digest --days 7
 ```
 
 It prints counts only: `checks`, `red`, `amber`, `green`, `top_scams`, `people_helped`,

@@ -29,7 +29,9 @@ CLIENT_FILE="$CFG_DIR/gmail-client.json"
 SETTINGS="$SS_HOME/settings.env"
 LOG="$SS_HOME/logs"
 PY="${PYTHON:-python3}"
-SANDBOX_IMAGE="scamshell-sandbox:1"
+# The sandbox image's tag carries a hash of the checker baked into it (scripts/image_tag.py), so
+# a changed checker means a new image and freshly created sandboxes.
+SANDBOX_IMAGE="$("$PY" "$REPO/scripts/image_tag.py" "$REPO" 2>/dev/null || echo scamshell-sandbox:1)"
 OPENSHELL_FALLBACK_VERSION="v0.1.12"   # last release with a Linux .deb that we've tested
 BRIDGE_FILE="$HOME/.config/openshell/gateway.d/10-docker-bridge.toml"
 AGENTS="scamshell inbox_guard"
@@ -176,15 +178,19 @@ render_patch() {
   load_settings
   local country="${SCAMSHELL_COUNTRY:-AU}" sandbox_env providers
   # No keys in the sandbox environment. The nulls delete keys an older ScamShell put there.
-  sandbox_env="$("$PY" -c 'import json,sys; print(json.dumps({"SCAMSHELL_COUNTRY": sys.argv[1],
-    "GOOGLE_SAFE_BROWSING_API_KEY": None, "URLHAUS_AUTH_KEY": None, "SCAMSHELL_GMAIL_TOKEN_JSON": None}))' "$country")"
+  # The Family Circle goes in as SCAMSHELL_FAMILY_JSON: OpenClaw hands it to every command it
+  # runs in the sandbox, and nothing inside can change what the next command gets. (A file under
+  # /sandbox could be rewritten by a command there, and /agent stays empty with workspaceAccess
+  # "none".) It holds names, chat ids and who agreed to share with whom, never any messages.
+  sandbox_env="$("$PY" "$REPO/scripts/sandbox_env.py" "$country" "$SS_HOME/workspace/family.json")" \
+    || { bad "Couldn't read the family list in $SS_HOME/workspace/family.json"; return 1; }
   providers="$(key_providers_json)"
   "$PY" - "$REPO/config/scamshell.template.json5" "$SS_HOME/openclaw-patch.json5" \
-        "$SS_HOME" "$POLICY_DST" "$sandbox_env" "$providers" <<'PY'
+        "$SS_HOME" "$POLICY_DST" "$sandbox_env" "$providers" "$SANDBOX_IMAGE" <<'PY'
 import os, sys
-src, dst, home, policy, sandbox_env, providers = sys.argv[1:]
+src, dst, home, policy, sandbox_env, providers, image = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
-for k, v in {"{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy,
+for k, v in {"{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy, "{{SANDBOX_IMAGE}}": image,
              "{{SANDBOX_ENV}}": sandbox_env, "{{KEY_PROVIDERS}}": providers}.items():
     text = text.replace(k, v)
 fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -222,7 +228,7 @@ patch_config() {  # patch_config FILE LOG CHECK_PATH: apply a patch; if the CLI 
 }
 
 apply_config() {
-  render_patch
+  render_patch || return 1
   check_bindings || { warn "Stopped before changing OpenClaw. Nothing was changed."; return 1; }
   if ! run_t 300 openclaw config patch --file "$SS_HOME/openclaw-patch.json5" --dry-run >"$LOG/patch.log" 2>&1; then
     bad "OpenClaw didn't accept the ScamShell settings."; show_log "$LOG/patch.log" 20
@@ -346,6 +352,23 @@ PY
 # check_platform: prints findings, sets PLATFORM_FATAL=1 when OpenShell can't run here,
 # and adds to PLATFORM_PROBLEMS. Also sets PLATFORM and DOCKER_DESKTOP for later steps.
 PLATFORM_FATAL=0; PLATFORM_PROBLEMS=0; PLATFORM=other; DOCKER_DESKTOP=0
+check_dns() {
+  # Can this computer look up a web address? WSL rewrites /etc/resolv.conf every time it starts,
+  # and on some networks the nameserver it writes there doesn't answer, so every lookup fails.
+  if run_t 10 "$PY" -c 'import socket,sys; socket.getaddrinfo(sys.argv[1], 443)' example.com >/dev/null 2>&1; then
+    ok "This computer can look up web addresses"; return 0
+  fi
+  warn "This computer couldn't look up example.com, so link checks can't go online and the demo's first act can't connect"
+  if [ "$IS_WSL" = 1 ]; then
+    local ns; ns="$(sed -n 's/^nameserver[[:space:]]*//p' /etc/resolv.conf 2>/dev/null | head -1)"
+    hint "WSL writes /etc/resolv.conf itself each time it starts${ns:+ (it points at $ns now)}, and that address isn't answering."
+    hint "Usual fix, in Windows: add these two lines to %UserProfile%\\.wslconfig, run  wsl --shutdown  in PowerShell, reopen Ubuntu:"
+    hint "    [wsl2]"
+    hint "    dnsTunneling=true"
+    hint "Or keep your own: put  [network]  and  generateResolvConf=false  in /etc/wsl.conf, then write  nameserver 1.1.1.1  to /etc/resolv.conf"
+  else hint "Check your internet connection, then look at /etc/resolv.conf"; fi
+}
+
 check_platform() {
   local ARCH="" KERNEL="" LANDLOCK=0 REPO_ON_WINDOWS_DRIVE=0 line
   while IFS= read -r line; do
@@ -521,17 +544,7 @@ setup_openshell() {
     fi
   fi
 
-  # The sandbox image, built here so nothing is pulled from a registry.
-  if run_t 30 docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1; then skip "Sandbox image $SANDBOX_IMAGE"
-  else
-    say "  Building the sandbox image (a minute or two the first time)..."
-    if run_t 900 docker build -t "$SANDBOX_IMAGE" "$REPO/openshell/sandbox" >"$LOG/image-build.log" 2>&1; then
-      ok "Sandbox image $SANDBOX_IMAGE built"
-    else
-      bad "Couldn't build the sandbox image."; show_log "$LOG/image-build.log"
-      die "Docker has to be able to download the Debian base image once. Check your connection and rerun."
-    fi
-  fi
+  build_image || die "Docker has to be able to download the Debian base image once. Check your connection and rerun."
 
   if run_t 120 openclaw plugins list 2>/dev/null | has -i openshell; then skip "OpenClaw's OpenShell plugin"
   else
@@ -539,6 +552,22 @@ setup_openshell() {
     if run_t 300 openclaw plugins install @openclaw/openshell-sandbox >"$LOG/plugin.log" 2>&1; then ok "OpenShell plugin installed"
     else bad "Couldn't install the OpenShell plugin."; show_log "$LOG/plugin.log"; die "The sandbox is ScamShell's third lock; it won't run without it."; fi
   fi
+}
+
+build_image() {
+  # The sandbox image, built here so nothing is pulled from a registry. Its tag changes whenever
+  # the checker baked into it does, so this rebuilds only when there's something new.
+  if run_t 30 docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1; then skip "Sandbox image $SANDBOX_IMAGE"; return 0; fi
+  say "  Building the sandbox image (a minute or two the first time)..."
+  local ctx="$SS_HOME/image-build"
+  mkdir -p "$LOG"
+  if "$PY" "$REPO/scripts/image_tag.py" "$REPO" --stage "$ctx" >/dev/null \
+     && run_t 900 docker build -t "$SANDBOX_IMAGE" "$ctx" >"$LOG/image-build.log" 2>&1; then
+    ok "Sandbox image $SANDBOX_IMAGE built (the checker inside it is read-only)"
+    return 0
+  fi
+  bad "Couldn't build the sandbox image."; show_log "$LOG/image-build.log"
+  return 1
 }
 
 sandbox_selftest() {
@@ -571,6 +600,7 @@ PROFILE_DIR="$REPO/openshell/providers"
 GMAIL_PROVIDER="scamshell-gmail"
 SB_PROVIDER="scamshell-safe-browsing"
 UH_PROVIDER="scamshell-urlhaus"
+DEMO_CANARY_PROFILE="scamshell-demo-canary"  # only the security demo uses it; doctor skips it
 
 remove_setting() {  # remove_setting KEY
   [ -f "$SETTINGS" ] || return 0
@@ -739,8 +769,10 @@ attach_gmail() {  # give Inbox Guard's sandbox, and no other, the Gmail provider
 }
 
 refresh_sandboxes() {
-  # The sandboxes copy the family list when they start, so restart them to pick up changes.
-  # Inbox Guard's new sandbox gets its Gmail provider back.
+  # The sandboxes get the family list in their environment when they start (render_patch), so
+  # write it into OpenClaw's settings, then restart them. Inbox Guard's new sandbox gets its
+  # Gmail provider back.
+  apply_config || warn "OpenClaw didn't take the new family list. Check: ./scamshell doctor"
   recreate_sandboxes || gateway_failed
   [ -f "$TOKEN_FILE" ] && attach_gmail
   return 0
@@ -758,7 +790,7 @@ cmd_keys() {
   k="$(ask_secret "URLhaus auth key:")"; [ -n "$k" ] && store_key urlhaus "$k" && changed=1
   k=""
   if [ "$changed" = 1 ] && [ "${1:-}" != "--in-setup" ] && have openclaw; then
-    apply_config && refresh_sandboxes && ok "Both agents' sandboxes restarted with the new keys"
+    refresh_sandboxes && ok "Both agents' sandboxes restarted with the new keys"
   fi
 }
 
@@ -1486,11 +1518,11 @@ PY
 
 family_changed() {
   say ""
-  say "  ScamShell's sandboxes copy this list when they start, so they need a restart to use it."
+  say "  ScamShell's sandboxes get this list when they start, so they need a restart to use it."
   say "  A restart also clears what they remember (the check history behind 'how is Mum doing')."
   if have openclaw && yes_no "Restart the sandboxes now?" Y; then
     refresh_sandboxes; ok "Sandboxes will restart with the new list on the next message"
-  else hint "Later: openclaw gateway stop; openclaw sandbox recreate --all --force; openclaw gateway start"; fi
+  else hint "Later: ./scamshell update"; fi
   load_settings; carer_schedules
 }
 
@@ -1558,6 +1590,7 @@ cmd_doctor() {
   step "Your computer"
   have "$PY" && ok "Python 3" || { bad "Python 3 missing"; problems=$((problems+1)); }
   check_platform; problems=$((problems+PLATFORM_PROBLEMS))
+  check_dns
   "$PY" -m unittest discover -s "$REPO/skills/scam-check/tests" >/dev/null 2>&1 && ok "Checker self-test passes" \
     || { bad "Checker self-test failed"; hint "Run ./scamshell test for details"; problems=$((problems+1)); }
 
@@ -1609,8 +1642,11 @@ cmd_doctor() {
     ok "OpenShell CLI $(openshell --version 2>/dev/null | head -1)"
     openshell_up && ok "OpenShell gateway answering" || { bad "OpenShell gateway not answering"; hint "Linux: systemctl --user restart openshell-gateway   macOS: brew services restart openshell"; problems=$((problems+1)); }
   else bad "OpenShell CLI missing"; hint "./scamshell setup installs it"; problems=$((problems+1)); fi
-  if have docker && run_t 30 docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1; then ok "Sandbox image $SANDBOX_IMAGE built"
-  else bad "Sandbox image $SANDBOX_IMAGE missing"; hint "./scamshell setup builds it"; problems=$((problems+1)); fi
+  if have docker && run_t 30 docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1; then ok "Sandbox image $SANDBOX_IMAGE built (checker inside it is read-only)"
+  else bad "Sandbox image $SANDBOX_IMAGE missing (needed for this version of the checker)"; hint "./scamshell update builds it"; problems=$((problems+1)); fi
+  if have openclaw && run_t 120 openclaw config get plugins.entries.openshell.config.from 2>/dev/null | has -F "$SANDBOX_IMAGE"; then
+    ok "OpenClaw starts sandboxes from that image"
+  elif have openclaw; then bad "OpenClaw still starts sandboxes from an older image"; hint "./scamshell update"; problems=$((problems+1)); fi
   if [ "$DOCKER_DESKTOP" = 1 ]; then
     [ -f "$BRIDGE_FILE" ] && ok "Docker Desktop networking fix in place" || { bad "Docker Desktop networking fix missing, so sandboxes won't start"; hint "./scamshell setup adds it"; problems=$((problems+1)); }
   fi
@@ -1624,9 +1660,11 @@ cmd_doctor() {
     cmp -s "$POLICY_DST" "$REPO/openshell/policy.yaml" && ok "Policy matches the repo" || { warn "Installed policy differs from the repo"; hint "./scamshell update"; }
   else bad "Policy not installed"; hint "./scamshell setup"; problems=$((problems+1)); fi
   if have openshell && openshell_up; then
-    local id f sb missing=0
+    local id f sb missing=0 st name agent detail
     for f in "$PROFILE_DIR"/*.yaml; do
       id="$(sed -n 's/^id:[[:space:]]*//p' "$f" | head -1)"
+      # The demo key's profile is added by ./scamshell demo when it runs, not by setup.
+      [ "$id" = "$DEMO_CANARY_PROFILE" ] && continue
       run_t 60 openshell profile export "$id" >/dev/null 2>&1 || missing=1
     done
     [ "$missing" = 0 ] && ok "ScamShell's credential profiles are in OpenShell" \
@@ -1665,6 +1703,19 @@ cmd_doctor() {
       done
     fi
   fi
+  if have openshell && openshell_up && have openclaw; then
+    local listed=0
+    while IFS=$'\t' read -r st name agent detail; do
+      [ -n "$name" ] || continue
+      listed=1
+      case "$st" in
+        ok) ok "Sandbox for $agent ($name): $detail" ;;
+        warn) warn "Sandbox for $agent ($name) $detail"; hint "./scamshell update recreates it" ;;
+        *) bad "Sandbox for $agent ($name): $detail"; hint "./scamshell update recreates it"; problems=$((problems+1)) ;;
+      esac
+    done < <("$PY" "$REPO/scripts/sandbox_health.py" "$SANDBOX_IMAGE" 2>/dev/null)
+    [ "$listed" = 1 ] || hint "No ScamShell sandbox is running yet; one starts with the next message."
+  fi
   if [ "${1:-}" = "--sandbox" ] && have openshell; then sandbox_selftest || problems=$((problems+1))
   else hint "Start a test sandbox too:  ./scamshell doctor --sandbox"; fi
 
@@ -1699,6 +1750,9 @@ cmd_update() {
   banner
   install_workspaces && ok "Rules, skills and policy refreshed"
   setup_providers || warn "Couldn't update the OpenShell credential providers. Check: ./scamshell doctor"
+  if have docker; then
+    build_image || die "The new sandbox image didn't build, so OpenClaw's settings weren't changed."
+  fi
   if have openclaw; then
     apply_config || die "OpenClaw's settings weren't changed."
     say "  Restarting ScamShell's sandboxes so they pick up the new rules (their check history restarts)."

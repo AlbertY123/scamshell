@@ -97,8 +97,8 @@
         enabled: true,
         config: {
           // Built on this computer by `./scamshell setup` (openshell/sandbox/Dockerfile), so
-          // nothing is pulled from a registry and /sandbox and /agent exist.
-          from: "scamshell-sandbox:1",
+          // nothing is pulled from a registry. The tag is a hash of the checker baked into it, read-only.
+          from: "{{SANDBOX_IMAGE}}",
           mode: "remote",
           // Outside the agent workspaces, owned by you, not writable by others.
           policy: "{{POLICY_PATH}}",
