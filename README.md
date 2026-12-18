@@ -247,7 +247,7 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 
 ## What's tested and what isn't
 
-- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (115 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
+- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (120 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
 - **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path, over two rounds. The fixes from both are in this version.
 - **Check on your own machine:** the agents with your model, the OpenShell policy and credential providers, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 

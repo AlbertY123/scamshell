@@ -49,7 +49,7 @@ skip()  { printf '  %s✓%s %s %s(already done, skipped)%s\n' "$G" "$N" "$*" "$D
 warn()  { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
 bad()   { printf '  %s✗%s %s\n' "$R" "$N" "$*"; }
 hint()  { printf '    %s%s%s\n' "$D" "$*" "$N"; }
-die()   { bad "$*"; say ""; say "  Fix that, then run ${B}./scamshell setup${N} again. Finished steps are skipped."; exit 1; }
+die()   { bad "$*"; say ""; say "  Fix that, then run ${B}./scamshell ${RERUN:-setup}${N} again. Finished steps are skipped."; exit 1; }
 have()  { command -v "$1" >/dev/null 2>&1; }
 # has: grep that reads all its input, so a pipe's writer isn't cut off (that fails under pipefail).
 has()   { grep "$@" >/dev/null; }
@@ -213,18 +213,42 @@ check_bindings() {
   yes_no "Go ahead?" N
 }
 
-patch_config() {  # patch_config FILE LOG CHECK_PATH: apply a patch; if the CLI times out, check whether it landed
-  local f="$1" log="$2" check="$3" rc=0
+patch_config() {  # patch_config FILE LOG CHECK_PATH [EXPECTED]: apply a patch, then make sure it landed
+  # OpenClaw can answer a patch with an error and still have saved it: when the CLI times out,
+  # or when the gateway says "config.patch persisted ... but a recovery restart is required".
+  # In both cases ScamShell reads the setting back (once the gateway answers again) and goes by
+  # what is actually saved. EXPECTED, if given, must appear in CHECK_PATH's value.
+  local f="$1" log="$2" check="$3" expected="${4:-}" rc=0
+  PATCH_PARTIAL=0
   run_t 300 openclaw config patch --file "$f" >"$log" 2>&1 || rc=$?
   [ "$rc" = 0 ] && return 0
-  if [ "$rc" = 124 ] && [ -n "$check" ]; then
+  [ -n "$check" ] || return 1
+  if grep -qiE 'persisted|recovery restart|restart is required' "$log"; then
+    PATCH_PARTIAL=1
+    printf '  %sOpenClaw saved the change and is restarting its gateway to load it.%s\n' "$D" "$N"
+    if ! wait_gateway 150; then
+      echo "== gateway didn't come back by itself; restarting it" >>"$log"
+      run_t 240 openclaw gateway restart >>"$log" 2>&1 || true
+      wait_gateway 210 || return 1
+    fi
+  elif [ "$rc" = 124 ]; then
     printf '  %sOpenClaw is slow to answer; checking whether the change was saved...%s\n' "$D" "$N"
     sleep 15
-    if run_t 180 openclaw config get "$check" >/dev/null 2>&1 && run_t 180 openclaw config validate >>"$log" 2>&1; then
-      return 0
-    fi
+  else
+    return 1
   fi
-  return 1
+  patch_landed "$check" "$expected" "$log"
+}
+
+patch_landed() {  # patch_landed CHECK_PATH EXPECTED LOG: is the setting there (and does it hold EXPECTED)?
+  local value
+  value="$(run_t 180 openclaw config get "$1" 2>>"$3")" || { echo "== $1 isn't set" >>"$3"; return 1; }
+  if [ -n "$2" ] && ! grep -qF -- "$2" <<<"$value"; then
+    echo "== $1 doesn't hold $2 yet" >>"$3"; return 1
+  fi
+  run_t 180 openclaw config validate >>"$3" 2>&1 || true   # reported later by the caller
+  echo "== read back: $1 is saved" >>"$3"
+  return 0
 }
 
 apply_config() {
@@ -235,8 +259,17 @@ apply_config() {
     hint "If OpenClaw was updated recently, run: git pull && ./scamshell setup"
     return 1
   fi
-  patch_config "$SS_HOME/openclaw-patch.json5" "$LOG/patch.log" agents.entries.inbox_guard \
-    || { bad "Couldn't save the ScamShell settings into OpenClaw."; show_log "$LOG/patch.log"; return 1; }
+  # The sandbox image tag changes with every new checker, so reading it back shows that this
+  # patch, not an older one, is the one OpenClaw holds now.
+  if ! patch_config "$SS_HOME/openclaw-patch.json5" "$LOG/patch.log" plugins.entries.openshell.config.from "$SANDBOX_IMAGE"; then
+    if [ "${PATCH_PARTIAL:-0}" = 1 ]; then
+      bad "OpenClaw said it saved the ScamShell settings, but they couldn't be read back, so they may be only partly in."
+      hint "Check the gateway answers:  openclaw health   then run this command again. Running it twice is safe."
+    else
+      bad "Couldn't save the ScamShell settings into OpenClaw."
+    fi
+    show_log "$LOG/patch.log"; return 1
+  fi
   if run_t 120 openclaw config validate >"$LOG/validate.log" 2>&1; then ok "ScamShell settings merged into OpenClaw"
   else warn "Settings merged, but OpenClaw's check reported issues:"; show_log "$LOG/validate.log"; fi
 }
@@ -1313,7 +1346,7 @@ cmd_setup() {
   step "5/8  Installing ScamShell into OpenClaw"
   install_workspaces && ok "Agents and skills installed in $SS_HOME"
   ok "Sandbox policy installed at $POLICY_DST"
-  apply_config || die "OpenClaw's settings weren't changed."
+  apply_config || die "ScamShell's settings aren't fully in OpenClaw yet."
 
   step "6/8  AI model"
   cmd_model --in-setup || die "ScamShell needs a working AI model. Run ./scamshell model to try again."
@@ -1747,6 +1780,7 @@ from gmail import Gmail; g = Gmail(); g.labels()" >/dev/null 2>"$LOG/gmail.err";
 
 # ---------------------------------------------------------------- other commands
 cmd_update() {
+  RERUN=update
   banner
   install_workspaces && ok "Rules, skills and policy refreshed"
   setup_providers || warn "Couldn't update the OpenShell credential providers. Check: ./scamshell doctor"
@@ -1754,7 +1788,7 @@ cmd_update() {
     build_image || die "The new sandbox image didn't build, so OpenClaw's settings weren't changed."
   fi
   if have openclaw; then
-    apply_config || die "OpenClaw's settings weren't changed."
+    apply_config || die "ScamShell's settings aren't fully in OpenClaw yet."
     say "  Restarting ScamShell's sandboxes so they pick up the new rules (their check history restarts)."
     restart_gateway || exit 1   # recreates the sandboxes too (the gateway has to be stopped for that)
     [ -f "$TOKEN_FILE" ] && { gmail_to_openshell || warn "Gmail isn't attached yet. Run: ./scamshell doctor"; }
