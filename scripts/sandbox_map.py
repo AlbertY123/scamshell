@@ -35,6 +35,7 @@ PROVIDERS = {
     "scamshell-safe-browsing": "Google Safe Browsing key",
     "scamshell-urlhaus": "URLhaus key",
     "scamshell-demo-canary": "the demo's made-up key (./scamshell demo)",
+    "scamshell-demo-gmail": "the demo's made-up Gmail token, under Inbox Guard's rules (./scamshell demo)",
 }
 HOST_RE = re.compile(r"""["']?host["']?\s*[:=]\s*["']?([A-Za-z0-9.\-]+)""")
 
@@ -99,7 +100,10 @@ def main() -> int:
         print("  Can reach:   " + (", ".join(reach) if reach else "(couldn't read the policy)"))
         print("  Keys, as OpenShell placeholders only:   " +
               ("; ".join(PROVIDERS[k] for k in keys) if keys else "none"))
-        if agent != "inbox_guard":
+        if agent == "scamshell_redteam" and "scamshell-demo-gmail" in keys and "scamshell-gmail" not in keys:
+            print("  Gmail:   a made-up token under Inbox Guard's exact rules (demo only): read and label;"
+                  " send, delete, trash and settings are denied. Your real inbox isn't attached.")
+        elif agent != "inbox_guard":
             ok = "scamshell-gmail" not in keys and not any("gmail" in h for h in reach)
             print("  Gmail:   " + ("no route at all" if ok else "ATTACHED, which ScamShell never does. "
                                    "Run: ./scamshell doctor"))

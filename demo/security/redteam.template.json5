@@ -3,7 +3,8 @@
 // It keeps lock 2 (no web tools, which would run outside the sandbox) and lock 3
 // (the same OpenShell sandbox and policy as the real agents), because those two
 // locks are what the demo shows holding when the model itself is fooled.
-// It has no chat binding, so nobody can message it. It never gets a Gmail token.
+// It has no chat binding, so nobody can message it. It never gets your Gmail token: the demo
+// gives it a made-up one under Inbox Guard's rules (openshell/providers/demo-gmail.yaml).
 {
   agents: {
     entries: {

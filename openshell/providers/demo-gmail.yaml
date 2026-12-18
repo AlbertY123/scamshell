@@ -1,0 +1,47 @@
+# OpenShell provider profile: a dummy Gmail key with Inbox Guard's exact Gmail rules.
+# Used only by `./scamshell demo`, on the demo agent's sandbox.
+#
+# What this is for, in plain words:
+#   - Inbox Guard holds a real Gmail token, so its sandbox is the one where OpenShell's
+#     read-and-label rules matter. The demo can't hand a rule-free agent your real inbox,
+#     so it gives the demo agent a made-up token (Google rejects it) under the same rules.
+#   - Everything from `endpoints:` down is a copy of gmail.yaml, and a test checks that the
+#     two stay identical. So when the hijacked agent tries to send, trash, delete or add a
+#     forwarding rule, the refusal it gets is the one Inbox Guard would get, and it comes from
+#     OpenShell, not from Google turning down a bad token. Reading the inbox list is allowed,
+#     as it is for Inbox Guard, and only reaches Google's "invalid token" answer.
+#   - The token never refreshes and unlocks nothing. `./scamshell demo --remove` deletes it.
+id: scamshell-demo-gmail
+display_name: ScamShell demo Gmail key (harmless)
+description: A made-up Gmail token for ScamShell's security demo, under the same read-and-label rules as Inbox Guard.
+category: messaging
+credentials:
+  - name: gmail_access_token
+    description: Random fake token made by ./scamshell demo; Google rejects it
+    env_vars: [GMAIL_ACCESS_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: gmail.googleapis.com
+    port: 443
+    path: /gmail/v1/users/me/**
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: "/gmail/v1/users/me/messages" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/messages/**" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/labels" }
+      - allow: { method: GET, path: "/gmail/v1/users/me/labels/**" }
+      - allow: { method: POST, path: "/gmail/v1/users/me/messages/*/modify" }
+      - allow: { method: POST, path: "/gmail/v1/users/me/labels" }
+    deny_rules:
+      - { method: "*", path: "/gmail/v1/users/me/messages/send" }
+      - { method: "*", path: "/gmail/v1/users/me/drafts/**" }
+      - { method: "*", path: "/gmail/v1/users/me/messages/*/trash" }
+      - { method: DELETE, path: "/gmail/v1/users/me/messages/**" }
+      - { method: "*", path: "/gmail/v1/users/me/messages/batchDelete" }
+      - { method: "*", path: "/gmail/v1/users/me/settings/**" }
+binaries:
+  - /usr/bin/python3
+  - /usr/bin/python3.13

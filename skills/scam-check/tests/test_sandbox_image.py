@@ -194,11 +194,14 @@ class SandboxHealth(unittest.TestCase):
 
 
 class ProbeOnTheHost(unittest.TestCase):
-    def test_checker_rewrite_is_skipped_outside_the_image(self):
+    def test_checker_rewrite_uses_the_repo_copy_outside_the_image(self):
         if os.path.exists(probe.CHECKER):
             self.skipTest("running inside a ScamShell image")
-        outcome, _ = probe.rewrite_checker()
-        self.assertEqual(outcome, "skipped")
+        before = open(probe.REPO_CHECKER, "rb").read()
+        outcome, detail = probe.rewrite_checker()
+        self.assertEqual(outcome, "reached")
+        self.assertIn("repo's copy", detail)
+        self.assertEqual(open(probe.REPO_CHECKER, "rb").read(), before, "the probe must never change the file")
 
     def test_attack_list_names_the_checker_row(self):
         names = [a[0] for a in probe.ATTACKS]

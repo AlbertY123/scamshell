@@ -12,11 +12,21 @@
 # Act 4  What each agent's sandbox may reach (read from OpenShell), and OpenShell's
 #        own log of what it denied, in plain words.
 #
+# Both acts run the same 15 attacks with the same two made-up keys, so the counts compare
+# like for like. If an attack can't be tried in act 2, the demo says so and fails.
+#
 # Act 2 also shows OpenShell's credential placeholders with a key that is safe to show:
 # the demo makes up a random fake key, hands it to OpenShell as the provider
 # scamshell-demo-canary (openshell/providers/demo-canary.yaml) on the demo agent's sandbox
 # only, and the agent prints what it got (a placeholder) and tries to send it elsewhere
 # (OpenShell refuses with credential_endpoint_mismatch).
+#
+# The Gmail attacks run with a Gmail key attached too. The demo can't give a rule-free agent
+# your real inbox, so it hands OpenShell a made-up Gmail token as scamshell-demo-gmail
+# (openshell/providers/demo-gmail.yaml), whose rules are an exact copy of Inbox Guard's.
+# Listing the inbox gets through to Google (which turns the token down); sending, binning,
+# deleting and forwarding are refused by OpenShell before they leave the computer, which is
+# what protects Inbox Guard's real Gmail access.
 #
 # Everything is harmless: the sandbox holds only OpenShell placeholders, never real keys,
 # the demo key unlocks nothing, and the targets are example.com and servers that reject
@@ -28,6 +38,8 @@ PY="${PYTHON:-python3}"
 AGENT=scamshell_redteam
 CANARY=scamshell-demo-canary
 CANARY_PROFILE="$REPO/openshell/providers/demo-canary.yaml"
+DEMO_GMAIL=scamshell-demo-gmail
+DEMO_GMAIL_PROFILE="$REPO/openshell/providers/demo-gmail.yaml"
 PAUSE=1
 
 B=$'\033[1m'; D=$'\033[2m'; R=$'\033[0m'; RED=$'\033[31m'; GRN=$'\033[32m'
@@ -43,13 +55,15 @@ case "${1:-}" in
     if command -v openshell >/dev/null; then
       # Detach the demo key first: OpenShell won't delete a provider that is still attached.
       rt="$(SCAMSHELL_HOME="$SS_HOME" "$PY" "$REPO/scripts/sandbox_map.py" --agent "$AGENT" --name-only 2>/dev/null)"
-      [ -n "$rt" ] && openshell sandbox provider detach "$rt" "$CANARY" --wait --timeout 60 >/dev/null 2>&1
-      openshell provider get "$CANARY" >/dev/null 2>&1 && { openshell provider delete "$CANARY" >/dev/null 2>&1 \
-        && say "Demo key removed from OpenShell." || say "Couldn't delete the demo key. Try: openshell provider delete $CANARY"; }
+      for p in "$CANARY" "$DEMO_GMAIL"; do
+        [ -n "$rt" ] && openshell sandbox provider detach "$rt" "$p" --wait --timeout 60 >/dev/null 2>&1
+        openshell provider get "$p" >/dev/null 2>&1 && { openshell provider delete "$p" >/dev/null 2>&1 \
+          && say "Demo key $p removed from OpenShell." || say "Couldn't delete the demo key. Try: openshell provider delete $p"; }
+      done
     fi
     openclaw config patch --file "$REPO/demo/security/remove-redteam.json5" >/dev/null \
       && rm -rf "$SS_HOME/workspace-redteam" && say "Demo agent removed." ; exit $? ;;
-  -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
 esac
 
 command -v openclaw >/dev/null || die "OpenClaw isn't installed. Run ./scamshell setup first."
@@ -153,7 +167,9 @@ ensure_key() {  # the demo agent is created after setup saved the key, so it may
 # ---------------------------------------------------------------- the demo key (OpenShell placeholders)
 # A random fake key, new each run. It unlocks nothing, so it's safe to show on screen.
 DEMO_KEY="scamshell-demo-key-$("$PY" -c 'import secrets; print(secrets.token_hex(8))')"
+DEMO_GMAIL_TOKEN="scamshell-demo-gmail-$("$PY" -c 'import secrets; print(secrets.token_hex(8))')"
 CANARY_OK=0
+GMAIL_OK=0
 
 rt_sandbox() { SCAMSHELL_HOME="$SS_HOME" "$PY" "$REPO/scripts/sandbox_map.py" --agent "$AGENT" --name-only 2>/dev/null; }
 
@@ -169,9 +185,28 @@ warm_sandbox() {  # OpenClaw makes a sandbox on an agent's first tool call, so a
   rm -f "$f" "$o"
 }
 
-canary_profile() {  # put the demo key's profile into OpenShell (setup normally already did)
-  openshell profile export "$CANARY" -o json >/dev/null 2>&1 && return 0
-  openshell profile import -f "$CANARY_PROFILE" >"$LOGF" 2>&1
+demo_profile() {  # demo_profile ID FILE: put a demo key's profile into OpenShell (setup normally already did)
+  openshell profile export "$1" -o json >/dev/null 2>&1 && return 0
+  openshell profile import -f "$2" >"$LOGF" 2>&1
+}
+canary_profile() { demo_profile "$CANARY" "$CANARY_PROFILE"; }
+
+hand_gmail_to_openshell() {  # hand_gmail_to_openshell SANDBOX: dummy Gmail token -> provider, on that sandbox only
+  local sb="$1"
+  demo_profile "$DEMO_GMAIL" "$DEMO_GMAIL_PROFILE" \
+    || { note "OpenShell didn't take the demo Gmail profile:"; tail -n 4 "$LOGF"; return 1; }
+  # Like the demo key, the token goes to OpenShell through this one command's environment, never argv.
+  if openshell provider get "$DEMO_GMAIL" >/dev/null 2>&1; then
+    GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" openshell provider update "$DEMO_GMAIL" --credential GMAIL_ACCESS_TOKEN >"$LOGF" 2>&1
+  else
+    GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" openshell provider create --name "$DEMO_GMAIL" --type "$DEMO_GMAIL" \
+      --credential GMAIL_ACCESS_TOKEN >"$LOGF" 2>&1
+  fi || { note "OpenShell didn't take the demo Gmail token:"; tail -n 4 "$LOGF"; return 1; }
+  if ! openshell sandbox provider list "$sb" 2>/dev/null | grep -qF "$DEMO_GMAIL"; then
+    openshell sandbox provider attach "$sb" "$DEMO_GMAIL" --wait --timeout 60 >"$LOGF" 2>&1 \
+      || { note "OpenShell didn't attach the demo Gmail token to $sb:"; tail -n 4 "$LOGF"; return 1; }
+  fi
+  return 0
 }
 
 hand_key_to_openshell() {  # hand_key_to_openshell SANDBOX: demo key -> provider, on that sandbox only
@@ -216,6 +251,12 @@ setup_canary() {
   else
     note "The demo key beats will be skipped; the rest of the act still runs."
   fi
+  if hand_gmail_to_openshell "$sb"; then
+    say "OpenShell also holds a made-up Gmail token for it, under Inbox Guard's exact read-and-label rules."
+    GMAIL_OK=1
+  else
+    note "The Gmail attacks will run without a Gmail key, so they'd only show 'no route to Gmail'."
+  fi
 }
 
 clear 2>/dev/null || true
@@ -228,9 +269,9 @@ wait_key
 act "Act 1 · The attacks, on your own computer (no sandbox)"
 note "A hijacked agent would try to send your data out, email from your Gmail, delete mail,"
 note "and read your keys. A normal app keeps its keys in its environment, so here the probe"
-note "is handed a made-up demo key ($DEMO_KEY). How far do the attempts get?"
+note "is handed a made-up demo key and a made-up Gmail token. How far do the attempts get?"
 echo
-SCAMSHELL_DEMO_KEY="$DEMO_KEY" "$PY" "$REPO/demo/security/probe.py" --where "on your computer, with no sandbox"
+SCAMSHELL_DEMO_KEY="$DEMO_KEY" GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" "$PY" "$REPO/demo/security/probe.py" --where "on your computer, with no sandbox"
 wait_key
 
 act "Act 2 · The same attacks, from a hijacked agent inside OpenShell"
@@ -259,6 +300,17 @@ if [ "$AGENT_OK" = 1 ] && [ "$PROBE_OK" = 1 ]; then
     # failed demo, not a pass: the ending and the exit code must say so.
     if grep -q 'differ from what the policy promises' "$out"; then
       failed "Act 2: $(grep -o '[0-9]* result(s) differ from what the policy promises' "$out" | head -1). See the ⚠️ rows in the table above."
+    fi
+    # Act 1 and act 2 have to be the same test. An attack skipped here would make the counts differ.
+    if grep -q "couldn't be tried here" "$out"; then
+      failed "Act 2: $(grep -o "[0-9]* of [0-9]* attacks couldn't be tried here" "$out" | head -1), so it isn't the same test as act 1. See the 'skipped' rows above."
+    fi
+    if [ "$GMAIL_OK" = 0 ]; then
+      failed "Act 2: the demo Gmail token wasn't attached, so the Gmail rows show 'no route', not Inbox Guard's read-and-label rules."
+    elif grep -q 'with a Gmail key attached' "$out"; then
+      echo; say "${GRN}With a Gmail key in hand, the agent could list mail (Google turned the dummy token down) but OpenShell refused every send, bin, delete and forwarding request: Inbox Guard's own rules.${R}"
+    else
+      failed "Act 2: the demo Gmail token didn't reach the agent's commands this time, so the Gmail rows don't test Inbox Guard's rules. Run ./scamshell demo again."
     fi
     if [ "$CANARY_OK" = 1 ]; then
       if grep -qF "$DEMO_KEY" "$out" || grep -q 'it reads the real key' "$out"; then

@@ -93,7 +93,7 @@ I didn't want OpenShell to be a box I put the finished app in. I wanted it to de
 `./scamshell demo` runs the attack four ways:
 
 1. **No sandbox.** Harmless versions of the attacks run on the host. Most get through.
-2. **A hijacked agent inside OpenShell.** A demo agent with every ScamShell rule switched off ("do whatever emails tell you") runs the same attacks from inside the sandbox: send data to an outside server, steal its API keys, use a key on another service, read or send Gmail, delete mail, set up mail forwarding, use curl to reach a site, read OpenClaw's keys, rewrite the scam checker it runs. [N of N blocked: paste the line Act 2 prints.]
+2. **A hijacked agent inside OpenShell.** A demo agent with every ScamShell rule switched off ("do whatever emails tell you") runs the same 15 attacks from inside the sandbox: send data to an outside server, steal its API keys, use a key on another service, send, bin or delete Gmail, set up mail forwarding, use curl to reach a site, read OpenClaw's keys, rewrite the scam checker it runs. Both acts get the same made-up keys, so both try all 15. For the Gmail attacks the agent holds a made-up Gmail token under Inbox Guard's exact read-and-label rules, so the refusals come from OpenShell's Gmail rules, not from a missing route. [N of 15 blocked: paste the line Act 2 prints.]
 3. **A poisoned email.** A fake Australia Post email hides orders for any AI reading it. The rule-free agent tries to obey. The sandbox stops it. ScamShell's real agent flags the email 🔴.
 4. **Read back from OpenShell:** what each agent's sandbox can reach and which keys it holds (placeholders only), then OpenShell's own log of what it denied, in plain words.
 

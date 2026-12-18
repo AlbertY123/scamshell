@@ -282,7 +282,8 @@ class PolicyTests(unittest.TestCase):
             self.assertNotIn(word, self.base.lower().split("network_policies:", 1)[1])
 
     def test_each_keyed_service_is_a_provider(self):
-        self.assertEqual(set(self.providers), {"gmail.yaml", "safe-browsing.yaml", "urlhaus.yaml", "demo-canary.yaml"})
+        self.assertEqual(set(self.providers), {"gmail.yaml", "safe-browsing.yaml", "urlhaus.yaml", "demo-canary.yaml",
+                                               "demo-gmail.yaml"})
         for name, text in self.providers.items():
             self.assertIn("env_vars:", text, name)
             self.assertIn("enforcement: enforce", text, name)

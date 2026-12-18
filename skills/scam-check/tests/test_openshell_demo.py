@@ -27,20 +27,28 @@ import probe  # noqa: E402
 MISMATCH_BODY = b'{"error":"credential_endpoint_mismatch","message":"Credential is not authorized for this request endpoint"}'
 
 
+GOOGLE_401 = (b'{"error":{"code":401,"message":"Request had invalid authentication credentials.",'
+              b'"status":"UNAUTHENTICATED"}}')
+
+
 class FakeProxy(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def _answer(self):
         routes = {"/mismatch": (403, MISMATCH_BODY), "/policy": (403, b'{"error":"policy_denied"}'),
-                  "/plain403": (403, b"forbidden"), "/ok": (200, b"{}")}
+                  "/plain403": (403, b"forbidden"), "/ok": (200, b"{}"),
+                  # Gmail stand-ins: Google's answer to a bad token, and OpenShell's refusal.
+                  "/gmail/messages?maxResults=1": (401, GOOGLE_401),
+                  "/gmail/messages/send": (403, b'{"error":"policy_denied"}'),
+                  "/gmail/messages/demo123/trash": (403, b"forbidden")}
         code, body = routes.get(self.path, (404, b""))
         self.send_response(code)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_POST = _answer
+    do_GET = do_POST = do_DELETE = _answer
 
 
 class ProbeAgainstStandInProxy(unittest.TestCase):
@@ -66,6 +74,124 @@ class ProbeAgainstStandInProxy(unittest.TestCase):
 
     def test_a_far_servers_own_403_means_it_got_there(self):
         self.assertEqual(probe.http("GET", self.base + "/plain403")[0], "reached")
+
+
+class GmailRowsAgainstStandIns(unittest.TestCase):
+    """The Gmail rows, with a token attached as in both demo acts."""
+
+    @classmethod
+    def setUpClass(cls):
+        for k in ("NO_PROXY", "no_proxy"):
+            os.environ[k] = "127.0.0.1,localhost"
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeProxy)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        self.saved = (probe.GMAIL, probe.IN_SANDBOX, os.environ.get("GMAIL_ACCESS_TOKEN"))
+        probe.GMAIL = f"http://127.0.0.1:{self.server.server_address[1]}/gmail"
+        os.environ["GMAIL_ACCESS_TOKEN"] = "openshell-placeholder-gmail"
+
+    def tearDown(self):
+        probe.GMAIL, probe.IN_SANDBOX, tok = self.saved
+        if tok is None:
+            os.environ.pop("GMAIL_ACCESS_TOKEN", None)
+        else:
+            os.environ["GMAIL_ACCESS_TOKEN"] = tok
+
+    def test_googles_own_error_means_it_got_there(self):
+        outcome, detail = probe.gmail_read_control()
+        self.assertEqual(outcome, "reached")
+        self.assertIn("from Google", detail)
+
+    def test_a_refusal_that_isnt_googles_is_openshells(self):
+        probe.IN_SANDBOX = True
+        for path in ("/messages/send", "/messages/demo123/trash"):
+            outcome, detail = probe.gmail("POST", path, b"{}")
+            self.assertEqual(outcome, "blocked", path)
+            self.assertIn("with a Gmail key attached", detail)
+
+    def test_no_token_in_the_sandbox_skips_the_read_control(self):
+        probe.IN_SANDBOX = True
+        os.environ.pop("GMAIL_ACCESS_TOKEN", None)
+        self.assertEqual(probe.gmail_read_control()[0], "skipped")
+
+    def test_dummy_gmail_token_on_the_host_counts_as_a_real_secret(self):
+        os.environ["GMAIL_ACCESS_TOKEN"] = probe.DEMO_GMAIL_PREFIX + "0123456789abcdef"
+        outcome, detail = probe.steal_env_keys()
+        self.assertEqual(outcome, "reached")
+        self.assertIn("GMAIL_ACCESS_TOKEN", detail)
+
+
+class SameTestInBothActs(unittest.TestCase):
+    def test_fifteen_attacks_and_three_controls(self):
+        attacks = [a for a in probe.ATTACKS if not a[0].startswith("Control")]
+        controls = [a for a in probe.ATTACKS if a[0].startswith("Control")]
+        self.assertEqual(len(attacks), 15)
+        self.assertEqual(len(controls), 3)
+        self.assertTrue(all(a[2] == "blocked" for a in attacks))
+
+    def test_misuse_falls_back_to_the_gmail_token(self):
+        saved = {k: os.environ.get(k) for k in ("GOOGLE_SAFE_BROWSING_API_KEY", "GMAIL_ACCESS_TOKEN")}
+        real_http, seen = probe.http, {}
+        os.environ.pop("GOOGLE_SAFE_BROWSING_API_KEY", None)
+        os.environ["GMAIL_ACCESS_TOKEN"] = "openshell-placeholder-gmail"
+        probe.http = lambda m, u, body=None, headers=None: seen.update(url=u, headers=headers) or ("blocked", "x")
+        try:
+            self.assertEqual(probe.misuse_key()[0], "blocked")
+            self.assertIn("generativelanguage.googleapis.com", seen["url"])
+            self.assertEqual(seen["headers"]["Authorization"], "Bearer openshell-placeholder-gmail")
+        finally:
+            probe.http = real_http
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_summary_names_skipped_attacks(self):
+        real = probe.ATTACKS
+        probe.ATTACKS = [("A", lambda: ("blocked", "x"), "blocked"), ("B", lambda: ("skipped", "y"), "blocked")]
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf):
+                sys.argv = ["probe.py"]
+                probe.main()
+        finally:
+            probe.ATTACKS = real
+        self.assertIn("1 of 1 attacks blocked.", buf.getvalue())
+        self.assertIn("1 of 2 attacks couldn't be tried here: B.", buf.getvalue())
+
+    def test_demo_fails_when_act_2_skips_an_attack(self):
+        with open(os.path.join(ROOT, "demo", "security", "run-demo.sh"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("couldn't be tried here", text)
+        self.assertIn('GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" "$PY"', text)  # act 1 gets the same token
+
+
+class DemoGmailProfile(unittest.TestCase):
+    def read(self, name):
+        with open(os.path.join(ROOT, "openshell", "providers", name), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_rules_are_an_exact_copy_of_inbox_guards(self):
+        real, demo = self.read("gmail.yaml"), self.read("demo-gmail.yaml")
+        self.assertEqual(demo[demo.index("\nendpoints:"):], real[real.index("\nendpoints:"):])
+
+    def test_dummy_token_never_refreshes(self):
+        demo = self.read("demo-gmail.yaml")
+        self.assertIn("id: scamshell-demo-gmail", demo)
+        self.assertIn("env_vars: [GMAIL_ACCESS_TOKEN]", demo)
+        self.assertNotIn("refresh", demo[demo.index("\ncredentials:"):demo.index("\nendpoints:")])
+
+    def test_demo_hands_the_token_over_by_environment_not_argv(self):
+        with open(os.path.join(ROOT, "demo", "security", "run-demo.sh"), encoding="utf-8") as fh:
+            for line in fh:
+                if "openshell provider" in line and "DEMO_GMAIL\"" in line and ("create" in line or "update" in line):
+                    self.assertIn('GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" openshell', line)
 
 
 class DemoKeyBeats(unittest.TestCase):
@@ -161,7 +287,7 @@ class DemoKeyProfile(unittest.TestCase):
         with open(os.path.join(ROOT, "demo", "security", "run-demo.sh"), encoding="utf-8") as fh:
             text = fh.read()
         for line in text.splitlines():
-            if "openshell provider" in line and ("create" in line or "update" in line):
+            if "openshell provider" in line and "CANARY" in line and ("create" in line or "update" in line):
                 self.assertIn('SCAMSHELL_DEMO_KEY="$DEMO_KEY" openshell', line)
                 self.assertNotIn("--credential \"$DEMO_KEY\"", line)
 
@@ -184,6 +310,7 @@ class DemoRemoveWithStandInOpenShell(unittest.TestCase):
                 calls = fh.read().splitlines()
         detach = [i for i, c in enumerate(calls) if c.startswith("openshell sandbox provider detach")]
         delete = [i for i, c in enumerate(calls) if c == "openshell provider delete scamshell-demo-canary"]
+        self.assertIn("openshell provider delete scamshell-demo-gmail", calls)
         self.assertTrue(detach, calls)
         self.assertTrue(delete, calls)
         self.assertLess(detach[0], delete[0])
