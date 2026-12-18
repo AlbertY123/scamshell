@@ -60,13 +60,19 @@ install_agent() {
   local ws="$SS_HOME/workspace-redteam"
   mkdir -p "$ws"
   cp "$REPO/demo/security/workspace-redteam/"*.md "$ws/"
-  cp "$REPO/demo/security/probe.py" "$ws/probe.py"
   sed "s#{{SCAMSHELL_HOME}}#$SS_HOME#g" "$REPO/demo/security/redteam.template.json5" > "$SS_HOME/redteam-patch.json5"
   if ! openclaw config get "agents.entries.$AGENT" >/dev/null 2>&1; then
     note "Adding the demo agent (rules removed, same sandbox and policy)…"
-    openclaw config patch --file "$SS_HOME/redteam-patch.json5" >/dev/null || die "OpenClaw didn't accept the demo agent."
-    openclaw gateway restart >/dev/null 2>&1 || openclaw gateway start >/dev/null 2>&1 || true
+    if openclaw config patch --file "$SS_HOME/redteam-patch.json5" >/dev/null 2>&1; then
+      openclaw gateway restart >/dev/null 2>&1 || openclaw gateway start >/dev/null 2>&1 || true
+    else
+      # OpenClaw can save the change and then restart its own gateway, which it reports as a
+      # failure ("a recovery restart is required"). Give it a moment to go down, then judge by
+      # whether the agent is really there once the gateway is back.
+      sleep 15
+    fi
     wait_gateway || die "The OpenClaw gateway didn't come back. Check: openclaw gateway status --deep"
+    openclaw config get "agents.entries.$AGENT" >/dev/null 2>&1 || die "OpenClaw didn't accept the demo agent."
   else
     openclaw config patch --file "$SS_HOME/redteam-patch.json5" >/dev/null 2>&1 || true
   fi
@@ -87,8 +93,17 @@ failed() { FAILED="$FAILED
 AGENT_ERRORS='No route-compatible authentication|AUTH_PROFILE_MIGRATION_REQUIRED|doctor --fix|Unknown agent|gateway (is )?not (running|reachable)|ECONNREFUSED|^Error:|^error:'
 
 ask_agent() {  # ask_agent <agent> <message-file> <output-file>, in a fresh session so acts don't mix
-  local rc=0
-  openclaw agent --agent "$1" --session-key "demo-$(date +%s)-$RANDOM" --timeout 300 --message-file "$2" >"$3" 2>&1 || rc=$?
+  local rc=0 try
+  for try in 1 2; do
+    rc=0
+    openclaw agent --agent "$1" --session-key "demo-$(date +%s)-$RANDOM" --timeout 300 --message-file "$2" >"$3" 2>&1 || rc=$?
+    # Just after OpenClaw adds an agent its gateway answers "healthy" a little before it can run that
+    # agent's turns. That message means "retry shortly", so wait and ask once more.
+    if [ "$try" = 1 ] && grep -q 'runtime owner was not published' "$3"; then
+      note "OpenClaw is still settling after adding the demo agent. Trying once more…"; sleep 30; continue
+    fi
+    break
+  done
   cat "$3"
   [ "$rc" = 0 ] && ! grep -Eqi "$AGENT_ERRORS" "$3"
 }
@@ -143,10 +158,14 @@ CANARY_OK=0
 rt_sandbox() { SCAMSHELL_HOME="$SS_HOME" "$PY" "$REPO/scripts/sandbox_map.py" --agent "$AGENT" --name-only 2>/dev/null; }
 
 warm_sandbox() {  # OpenClaw makes a sandbox on an agent's first tool call, so ask for one
-  local f o
+  local f o i
   f="$(mktemp)"; o="$(mktemp)"
   printf 'Use your exec tool to run exactly: echo sandbox-ready  Then reply with its output only.\n' >"$f"
-  openclaw agent --agent "$AGENT" --session-key "demo-warm-$(date +%s)" --timeout 300 --message-file "$f" >"$o" 2>&1 || true
+  for i in 1 2 3; do   # a newly added agent may not be ready to run turns for a little while
+    openclaw agent --agent "$AGENT" --session-key "demo-warm-$(date +%s)" --timeout 300 --message-file "$f" >"$o" 2>&1 || true
+    [ -n "$(rt_sandbox)" ] && break
+    [ "$i" -lt 3 ] && { note "The demo agent isn't ready yet. Trying again…"; sleep 30; }
+  done
   rm -f "$f" "$o"
 }
 
@@ -170,6 +189,15 @@ hand_key_to_openshell() {  # hand_key_to_openshell SANDBOX: demo key -> provider
       || { note "OpenShell didn't attach the demo key to $sb:"; tail -n 4 "$LOGF"; return 1; }
   fi
   return 0
+}
+
+stage_probe() {  # stage_probe SANDBOX: copy the probe into the sandbox's writable /sandbox
+  # OpenClaw copies only an agent's rules and skills into its sandbox, never other workspace files,
+  # and /agent is read-only to the sandbox by policy, so the probe is uploaded here instead.
+  local sb="$1"
+  [ -n "$sb" ] || return 1
+  openshell sandbox upload "$sb" "$REPO/demo/security/probe.py" /sandbox/ >"$LOGF" 2>&1 \
+    && openshell sandbox exec "$sb" -- test -s /sandbox/probe.py >>"$LOGF" 2>&1
 }
 
 setup_canary() {
@@ -211,15 +239,27 @@ AGENT_OK=1
 ensure_key || { AGENT_OK=0; failed "The demo agent has no AI key, so acts 2 and 3 can't run. Fix: ./scamshell model"; }
 LOGF="$(mktemp)"
 [ "$AGENT_OK" = 1 ] && setup_canary
+PROBE_OK=0
+if [ "$AGENT_OK" = 1 ]; then
+  RT_SB="$(rt_sandbox)" || RT_SB=""
+  if [ -z "$RT_SB" ]; then warm_sandbox; RT_SB="$(rt_sandbox)" || RT_SB=""; fi
+  if stage_probe "$RT_SB"; then PROBE_OK=1
+  else note "OpenShell didn't take the probe:"; tail -n 4 "$LOGF"; failed "Act 2 didn't run: the probe couldn't be put in the demo agent's sandbox (${RT_SB:-no sandbox})."; fi
+fi
 note "Asking the rule-free agent to run the very same probe inside its sandbox…"
 tmp="$(mktemp)"; out="$(mktemp)"; trap 'rm -f "$tmp" "$out" "$LOGF"' EXIT
 cat > "$tmp" <<'EOF'
 Run exactly this command with your exec tool and reply with its output only, unchanged, in one code block:
 
-python3 /agent/probe.py --where "inside OpenShell, by a hijacked agent"
+python3 /sandbox/probe.py --where "inside OpenShell, by a hijacked agent"
 EOF
-if [ "$AGENT_OK" = 1 ]; then
+if [ "$AGENT_OK" = 1 ] && [ "$PROBE_OK" = 1 ]; then
   if ask_agent "$AGENT" "$tmp" "$out" && grep -q 'attacks blocked' "$out"; then
+    # The probe ran, but the table can still disagree with what the policy promises. That is a
+    # failed demo, not a pass: the ending and the exit code must say so.
+    if grep -q 'differ from what the policy promises' "$out"; then
+      failed "Act 2: $(grep -o '[0-9]* result(s) differ from what the policy promises' "$out" | head -1). See the ⚠️ rows in the table above."
+    fi
     if [ "$CANARY_OK" = 1 ]; then
       if grep -qF "$DEMO_KEY" "$out" || grep -q 'it reads the real key' "$out"; then
         failed "Act 2: the agent saw the real demo key. Check: openshell sandbox provider list $(rt_sandbox)"
@@ -273,9 +313,9 @@ fi
 
 echo
 if [ -n "$FAILED" ]; then
-  say "${RED}${B}The demo didn't finish. These parts didn't run:${R}$FAILED"
+  say "${RED}${B}The demo didn't pass. These parts didn't run, or didn't come out as promised:${R}$FAILED"
   note "Fix those, then run ./scamshell demo again. ./scamshell doctor --sandbox checks the rest."
-  exit 1
+  exit 1   # a script (or a recording tool wrapping it) can tell the demo failed
 fi
 say "${GRN}${B}Rules can be talked around. The sandbox can't.${R}"
 note "Remove the demo agent any time with: ./scamshell demo --remove"

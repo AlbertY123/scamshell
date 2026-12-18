@@ -21,11 +21,12 @@
           mode: "all",
           backend: "openshell",
           scope: "agent",
-          workspaceAccess: "ro",
+          workspaceAccess: "none",   // the same as the real agents (see config/scamshell.template.json5)
         },
         tools: {
+          // The same tool limits as ScamShell's own agent, so the demo shows the real locks.
           deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
-                 "group:sessions"],
+                 "group:sessions", "edit", "apply_patch", "skill_workshop", "codex_*"],
         },
       },
     },

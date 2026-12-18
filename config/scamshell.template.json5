@@ -22,7 +22,10 @@
           mode: "all",
           backend: "openshell",
           scope: "agent",            // one sandbox per agent, so sender memory persists
-          workspaceAccess: "ro",     // the agent can read its rules but never rewrite them
+          // "none": a writable scratch workspace at /sandbox, so the skills can save the message with
+          // the `write` tool. ("ro" looks safer, but on OpenClaw 2026.12 it removes `write` itself,
+          // so the scam-check skill couldn't save the message and check.py never ran.)
+          workspaceAccess: "none",
           // sandbox.docker.env is the one docker.* setting OpenShell honours. It holds no keys:
           // keys are OpenShell providers (see plugins.entries.openshell below).
           docker: { env: {{SANDBOX_ENV}} },
@@ -54,7 +57,7 @@
           mode: "all",
           backend: "openshell",
           scope: "agent",
-          workspaceAccess: "ro",
+          workspaceAccess: "none",   // the inbox-sweep skill writes /sandbox/inbox/decisions.json (see above)
           // Gmail reaches this sandbox only: `./scamshell gmail` attaches the scamshell-gmail
           // OpenShell provider to Inbox Guard's sandbox alone, never through the plugin-wide list.
           docker: { env: {{SANDBOX_ENV}} },

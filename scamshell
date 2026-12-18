@@ -268,11 +268,29 @@ ensure_gateway() {
   if wait_gateway 210; then ok "OpenClaw gateway running"; else gateway_failed; return 1; fi
 }
 
+recreate_sandboxes() {
+  # OpenClaw 2026.12 only recreates sandboxes while its gateway is stopped ("offline-only"), and
+  # says so by refusing to run. So: stop the gateway, recreate every sandbox, start the gateway
+  # again. The Telegram bot is offline for the minute or two that takes. Returns 1 if the
+  # gateway doesn't come back; a refused recreate is reported but isn't fatal.
+  RECREATED=0
+  # --force: without it `gateway stop` refuses to stop a running service when nobody is at the keyboard.
+  run_t 180 openclaw gateway stop --force >"$LOG/gateway-stop.log" 2>&1 || true
+  local i
+  for i in 1 2 3 4 5 6; do   # ownership of OpenClaw's state takes a few seconds to be released
+    sleep 5
+    if run_t 180 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1; then RECREATED=1; break; fi
+  done
+  [ "$RECREATED" = 1 ] || { warn "OpenClaw wouldn't recreate the sandboxes, so they keep their old settings."; show_log "$LOG/recreate.log" 3; }
+  run_t 240 openclaw gateway start >"$LOG/gateway-restart.log" 2>&1 \
+    || run_t 240 openclaw gateway restart >>"$LOG/gateway-restart.log" 2>&1 || true
+  wait_gateway 210
+}
+
 restart_gateway() {
-  run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
-  run_t 240 openclaw gateway restart >"$LOG/gateway-restart.log" 2>&1 \
-    || run_t 120 openclaw gateway start >>"$LOG/gateway-restart.log" 2>&1 || true
-  if wait_gateway 210; then ok "OpenClaw gateway restarted with ScamShell's settings"
+  if recreate_sandboxes; then
+    if [ "$RECREATED" = 1 ]; then ok "OpenClaw gateway restarted with ScamShell's settings; sandboxes recreated"
+    else ok "OpenClaw gateway restarted with ScamShell's settings"; fi
   else gateway_failed; show_log "$LOG/gateway-restart.log"; return 1; fi
 }
 
@@ -723,7 +741,7 @@ attach_gmail() {  # give Inbox Guard's sandbox, and no other, the Gmail provider
 refresh_sandboxes() {
   # The sandboxes copy the family list when they start, so restart them to pick up changes.
   # Inbox Guard's new sandbox gets its Gmail provider back.
-  run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
+  recreate_sandboxes || gateway_failed
   [ -f "$TOKEN_FILE" ] && attach_gmail
   return 0
 }
@@ -1472,7 +1490,7 @@ family_changed() {
   say "  A restart also clears what they remember (the check history behind 'how is Mum doing')."
   if have openclaw && yes_no "Restart the sandboxes now?" Y; then
     refresh_sandboxes; ok "Sandboxes will restart with the new list on the next message"
-  else hint "Later: openclaw sandbox recreate --all --force"; fi
+  else hint "Later: openclaw gateway stop; openclaw sandbox recreate --all --force; openclaw gateway start"; fi
   load_settings; carer_schedules
 }
 
@@ -1684,8 +1702,7 @@ cmd_update() {
   if have openclaw; then
     apply_config || die "OpenClaw's settings weren't changed."
     say "  Restarting ScamShell's sandboxes so they pick up the new rules (their check history restarts)."
-    restart_gateway || exit 1
-    run_t 120 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1 || true
+    restart_gateway || exit 1   # recreates the sandboxes too (the gateway has to be stopped for that)
     [ -f "$TOKEN_FILE" ] && { gmail_to_openshell || warn "Gmail isn't attached yet. Run: ./scamshell doctor"; }
   fi
 }
