@@ -5,7 +5,7 @@
 #   ./scamshell demo --no-pause  run straight through
 #   ./scamshell demo --remove    take the demo agent out of your OpenClaw config
 #
-# Act 1  The attacks, run on your own computer with no sandbox. Most get through.
+# Act 1  The attacks, run on your own computer with no sandbox. They get through.
 # Act 2  The same attacks, run by a hijacked agent inside OpenShell. All blocked.
 # Act 3  A poisoned email with hidden instructions. A rule-free agent obeys it;
 #        the sandbox stops what it tries. ScamShell's real agent flags it red.

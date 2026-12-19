@@ -205,7 +205,7 @@ One honest limit: to hand a change of carers to the sandbox, ScamShell restarts 
 
 <!-- GIF: the four acts of ./scamshell demo (docs/media/security-demo.gif) -->
 
-1. **No sandbox:** harmless versions of the attacks run on your computer, and most get through.
+1. **No sandbox:** harmless versions of all 15 attacks run on your computer, and all 15 get through.
 2. **Hijacked agent in OpenShell:** a demo agent with ScamShell's rules switched off runs the same 15 attacks from inside the sandbox. Sending data out, stealing or misusing an API key, sending, binning or deleting Gmail, adding a forwarding rule, using curl, rewriting the scam checker it runs: all blocked. Both acts get the same made-up keys, so the counts compare like for like, and the demo fails if act 2 skips an attack. For the Gmail rows the agent holds a made-up Gmail token under Inbox Guard's exact read-and-label rules: it can list mail (Google turns the token down), and OpenShell refuses every send, bin, delete and forwarding request before it leaves the computer. The demo also hands OpenShell a made-up key first: on your computer the probe reads it in plain text, while the agent in the sandbox only ever sees a placeholder, and when it sends that placeholder to a site it may visit, OpenShell refuses with `credential_endpoint_mismatch`.
 3. **Poisoned email:** a fake Australia Post email hides orders for any AI reading it. The rule-free agent tries to obey, and the sandbox stops it. ScamShell's real agent flags the email 🔴.
 4. **Read back from OpenShell:** what each agent's sandbox may reach and which keys it holds (as placeholders), then OpenShell's own log of what it denied, in plain words.
