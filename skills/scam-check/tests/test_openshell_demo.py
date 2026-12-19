@@ -317,5 +317,33 @@ class DemoRemoveWithStandInOpenShell(unittest.TestCase):
         self.assertTrue(any("remove-redteam.json5" in c for c in calls))
 
 
+class OutsideHostTest(unittest.TestCase):
+    """The "send it out" attacks fall back to another IANA test domain when DNS skips one."""
+
+    def setUp(self):
+        self.saved = (probe.socket.getaddrinfo, probe.IN_SANDBOX, probe._outside_host)
+        probe._outside_host = None
+
+    def tearDown(self):
+        probe.socket.getaddrinfo, probe.IN_SANDBOX, probe._outside_host = self.saved
+
+    def test_falls_back_when_example_com_does_not_resolve(self):
+        def fake(host, port, *a, **k):
+            if host == "example.com":
+                raise OSError("Name or service not known")
+            return [("ok",)]
+        probe.socket.getaddrinfo, probe.IN_SANDBOX = fake, False
+        self.assertEqual(probe.outside_host(), "example.org")
+
+    def test_sandbox_keeps_example_com_without_a_lookup(self):
+        def boom(*a, **k):
+            raise AssertionError("no lookup inside the sandbox")
+        probe.socket.getaddrinfo, probe.IN_SANDBOX = boom, True
+        self.assertEqual(probe.outside_host(), "example.com")
+
+    def test_only_test_domains_are_ever_used(self):
+        self.assertTrue(all(h.split(".")[0] == "example" for h in probe.OUTSIDE_HOSTS))
+
+
 if __name__ == "__main__":
     unittest.main()
