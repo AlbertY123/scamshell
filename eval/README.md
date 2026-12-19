@@ -4,7 +4,7 @@ Labelled made-up scam and legitimate messages, a runner that scores the rules-on
 
 ```bash
 python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl eval/fresh.jsonl --show-misses
-./scamshell eval-ai    # the AI judge, on fresh + holdout + blind
+./scamshell eval-ai    # the AI judge, on fresh + holdout + blind (64 messages)
 ```
 
 Each line of a `.jsonl` file is one message:

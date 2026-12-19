@@ -1300,7 +1300,7 @@ cmd_setup() {
     shift
   done
   banner
-  say "Setup takes about 15 minutes. You can stop any time and run ${B}./scamshell setup${N}"
+  say "Setup takes about 10 minutes. You can stop any time and run ${B}./scamshell setup${N}"
   say "again: finished steps are skipped and it tells you so."
   if ! interactive; then
     warn "No keyboard (or --yes): every question takes its default answer."

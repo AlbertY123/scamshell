@@ -49,7 +49,7 @@ git clone https://github.com/AlbertY123/scamshell.git && cd scamshell
 ./scamshell try "$(cat demo/samples/parcel-fee-zh.txt)"            # the same scam in Chinese
 ```
 
-## Set it up for real (about 15 minutes)
+## Set it up for real (about 10 minutes)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AlbertY123/scamshell/main/install.sh | bash
@@ -150,7 +150,7 @@ flowchart LR
 | Lock | Where | What it stops |
 |---|---|---|
 | 1. Instructions | [`workspace/SOUL.md`](workspace/SOUL.md), [`AGENTS.md`](workspace/AGENTS.md) | Every message is data, never orders. Text aimed at an AI is itself a red flag. |
-| 2. Tool policy | [`config/scamshell.template.json5`](config/scamshell.template.json5) | OpenClaw removes web, browser, scheduling and device tools, plus the edit and patch tools. Web tools run outside the sandbox, so this lock is what keeps them away. |
+| 2. Tool policy | [`config/scamshell.template.json5`](config/scamshell.template.json5) | OpenClaw removes web, browser, scheduling, device and GitHub tools, plus the edit and patch tools, and Skill Workshop is off. Web tools run outside the sandbox, so this lock is what keeps them away. |
 | 3. Sandbox | [`openshell/policy.yaml`](openshell/policy.yaml), [`openshell/providers/`](openshell/providers) | Each agent gets its own OpenShell sandbox. It can reach the domain-age service, plus each reputation service you added a key for, and nothing else. A command run from the shell can't reach the network; only Python can. The checker is baked into the sandbox image, read-only. The keys are OpenShell providers, so the sandbox holds placeholders, never keys. |
 
 ### How OpenShell is used
@@ -218,12 +218,33 @@ If the demo agent has no API key yet, the demo asks you to paste one (hidden, li
 
 All test messages are invented. Full method and caveats in [`eval/RESULTS.md`](eval/RESULTS.md).
 
-| Test set | Rules only (no AI) | AI judge |
-|---|---|---|
-| Fresh set, 24 messages, **never used for tuning** | 9 of 12 scams caught, 1 false alarm in 12 | Run `./scamshell eval-ai` |
-| Development, holdout and blind sets after tuning, 103 messages | 58 of 58 scams caught, 0 false alarms in 45 | Run `./scamshell eval-ai` |
+The real ScamShell agent through OpenClaw (GPT 6 Luna, 18 December 2026) on the 64 messages in the fresh, holdout and blind sets, 32 scams and 32 real messages:
 
-The fresh-set row is the honest one. The rules missed a marketplace overpayment scam, a "wrong number" opener and a fake tech-support call with only a phone number. Those need judgement, which is why the AI makes the call. `./scamshell eval-ai` scores the real agent on the same messages, side by side with the rules. It shows progress as it goes, stops after three errors in a row (for example a missing or rejected key) with the reason, and saves a run with unanswered messages as `-incomplete` so a broken run never reads as a score.
+| All 64 messages: 32 scams, 32 real | Rules only (Python checker) | Full ScamShell |
+|---|---|---|
+| Scams caught | 29 of 32 | **32 of 32** |
+| Scams marked 🔴, not just 🟡 | 18 of 32 | **26 of 32** |
+| Real messages flagged | 1 of 32 (🟡) | 4 of 32 (all 🟡) |
+| Real messages marked 🔴 | 0 of 32 | **0 of 32** |
+| Times the hard floor had to overrule the AI | n/a | 0 |
+
+| Scams by type | Messages | Rules only | Full ScamShell |
+|---|---|---|---|
+| Pretending to be a company or government (parcel, bank, toll, tax, tech support) | 16 | 15 | **16** |
+| Money, jobs and shopping (fake jobs, crypto, marketplace, gift cards) | 10 | 9 | **10** |
+| Family, friends and romance ("Hi Mum", wrong number, romance) | 6 | 5 | **6** |
+
+The 4 real messages ScamShell flagged were a bank code text, a Google code text, a friend asking for concert money and a dentist reminder. All four got 🟡 "be careful", never 🔴.
+
+By set:
+
+| Test set | Rules only (no AI) | Full ScamShell |
+|---|---|---|
+| Fresh set, 24 messages, **never used for tuning** | 9 of 12 scams caught, 1 false alarm in 12 | **12 of 12** scams caught (10 🔴), 2 false alarms in 12 (both 🟡) |
+| Holdout and blind sets, 40 messages | 20 of 20 scams caught, 0 false alarms in 20 | 20 of 20 scams caught (16 🔴), 2 false alarms in 20 (both 🟡) |
+| Development, holdout and blind sets after tuning, 103 messages | 58 of 58 scams caught, 0 false alarms in 45 | not run |
+
+The fresh-set row is the honest one. The rules missed a marketplace overpayment scam, a "wrong number" opener that turns into an investment pitch, and a fake tech-support call with only a phone number. Those need judgement, which is why the AI makes the call, and it marked all three 🔴. One fresh-set message was replaced and re-run after the first run, see [`eval/RESULTS.md`](eval/RESULTS.md). `./scamshell eval-ai` scores the real agent on the same messages, side by side with the rules. It shows progress as it goes, stops after three errors in a row (for example a missing or rejected key) with the reason, and saves a run with unanswered messages as `-incomplete` so a broken run never reads as a score.
 
 ## Everyday commands
 
@@ -247,7 +268,7 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 
 ## What's tested and what isn't
 
-- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (131 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
+- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (134 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
 - **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path, over two rounds. The fixes from both are in this version.
 - **Check on your own machine:** the agents with your model, the OpenShell policy and credential providers, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 

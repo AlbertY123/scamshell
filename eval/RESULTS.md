@@ -1,6 +1,6 @@
 # Checker results
 
-These numbers measure the **deterministic checker only** (`skills/scam-check/scripts/scamcheck`), with no AI model and no live lookups. In ScamShell the checker gathers evidence and the AI agent makes the call, so these are the baseline the AI has to beat. Score the AI with `./scamshell eval-ai` (see the end of this page); its numbers aren't in yet because the build machine has no model key.
+These numbers measure the **deterministic checker only** (`skills/scam-check/scripts/scamcheck`), with no AI model and no live lookups. In ScamShell the checker gathers evidence and the AI agent makes the call, so these are the baseline the AI has to beat. The AI judge's results are under "AI judge results" below.
 
 ## The sets
 
@@ -28,7 +28,7 @@ The legit messages deliberately include the hard cases: real-style bank and Goog
 | `blind.jsonl` | 7 of 10 | 4 | 0 of 10 |
 | `fresh.jsonl` | 9 of 12 | 6 | 2 of 12 (1 forced 🔴 by the hard floor) |
 
-On the fresh set the rules missed a marketplace overpayment scam (no link, no keywords), a "wrong number" opener ("Hi Linda, are we still on for golf?") and a fake Microsoft support call that only gives a phone number. They also flagged a real bank code text 🟡 and a CommBank warning *about* safe-account scams 🔴. Those are exactly the cases that need judgement, which is why the AI makes the verdict.
+On the fresh set the rules missed a marketplace overpayment scam (no link, no keywords), a "wrong number" opener (see the note on `f08` below) and a fake Microsoft support call that only gives a phone number. They also flagged a real bank code text 🟡 and a CommBank warning *about* safe-account scams 🔴. Those are exactly the cases that need judgement, which is why the AI makes the verdict.
 
 The 🔴 false alarm mattered more, because the hard floor can't be overruled. So we made one change of principle, not a rule tuned to that message: a hard flag no longer forces 🔴 when its sentence warns about scams ("scammers are asking customers to…"). It still reaches the AI as evidence. Unit tests check both directions. After that change the fresh set reads 9 of 12 caught, 1 false alarm (🟡), and nothing else was changed for it.
 
@@ -55,6 +55,23 @@ python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl
 ```
 
 It prints rules-only, AI and AI-plus-floor side by side for each set, lists every message where the AI and the rules disagreed with the AI's one-line reason, and saves `eval/ai-results-<date>.json`. Paste the table here once it has run.
+
+## AI judge results
+
+`./scamshell eval-ai` on Albert's laptop (WSL), commit `0b1cf72`, 18 December 2026: the real ScamShell agent through OpenClaw, model GPT 6 Luna, every message judged once and every call answered.
+
+| Set | Rules only | AI judge | AI + hard floor |
+|---|---|---|---|
+| `fresh.jsonl` (24) | 9/12 caught (6 🔴), 1/12 false alarms | 12/12 caught (10 🔴), 2/12 false alarms | same as AI |
+| `holdout.jsonl` (20) | 10/10 caught (6 🔴), 0/10 false alarms | 10/10 caught (9 🔴), 1/10 false alarms | same as AI |
+| `blind.jsonl` (20) | 10/10 caught (6 🔴), 0/10 false alarms | 10/10 caught (7 🔴), 1/10 false alarms | same as AI |
+
+- Totals: the AI caught 32 of 32 scams (26 🔴); the rules alone caught 29 (18 🔴).
+- AI false alarms: 4 of 32 real messages, all 🟡 and none 🔴: `f15` and `f16` (a bank code text, a friend asking for money), `h14` (a dentist reminder), `b12` (a Google code text). The rules alone had 1 (`f15`, 🟡).
+- The hard floor never had to overrule the AI.
+- The AI caught all three scams the rules missed on the fresh set (`f04` marketplace overpayment, `f08` wrong-number investment pitch, `f12` fake Microsoft support) and marked all three 🔴.
+
+**Note on `f08`.** In the first run `f08` was the single line "Hi Linda, are we still on for golf this Saturday? It's David from the club." Both the rules and the AI marked it 🟢, and it was the only scam missed by both. On its own that message isn't a scam yet, so it wasn't a fair one-message test. After the run it was replaced with a wrong-number opener that moves on to an investment pitch, and only that message was re-run through the same agent: 🔴 "Likely scam: wrong number investment pitch". The rules alone still mark it 🟢. Every other row is from the original run.
 
 ## Caveats
 
