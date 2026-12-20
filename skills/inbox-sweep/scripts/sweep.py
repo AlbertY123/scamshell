@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.join(SKILLS, "scam-check", "scripts"))
 sys.path.insert(0, HERE)
 
 from scamcheck import circle, state  # noqa: E402
-from scamcheck.core import check_email  # noqa: E402
+from scamcheck.core import check_email, enrich_batch  # noqa: E402
 
 LABELS = {
     "red": "ScamShell/🔴 Likely scam",
@@ -129,13 +129,15 @@ def cmd_fetch(source, limit: int, country: str | None) -> dict:
     seen_path = os.path.join(state.state_dir(), "inbox_seen.json")
     seen = _load(seen_path, {})
     box = inbox_dir()
-    batch = []
+    batch, messages = [], []
     for msg_id in source.new_ids(limit):
-        if msg_id in seen or len(batch) >= limit:
+        if msg_id in seen or len(messages) >= limit:
             continue
         raw = source.raw(msg_id)
-        rep = check_email(raw, country, online=os.environ.get("SCAMSHELL_ONLINE", "1") == "1")
-        hdr = _headers(raw)
+        messages.append((msg_id, _headers(raw), check_email(raw, country, online=False)))
+    if messages and os.environ.get("SCAMSHELL_ONLINE", "1") == "1":
+        enrich_batch([rep for _, _, rep in messages])
+    for msg_id, hdr, rep in messages:
         batch.append({
             "id": msg_id,
             **hdr,
@@ -146,7 +148,7 @@ def cmd_fetch(source, limit: int, country: str | None) -> dict:
             "links": [{"domain": u["registrable"], "official": u["is_official"],
                        "findings": [f["id"] for f in u.get("findings", [])]} for u in rep["urls"][:5]],
             "playbooks": rep["matched_playbooks"],
-            "lookups": rep["lookups"] if isinstance(rep["lookups"], str) else "done",
+            "lookups": rep["lookups"],
         })
     _save(os.path.join(box, "batch.json"), batch)
     pending = {b["id"]: {"floor": b["verdict_floor"], "hint": b["rule_hint"], "from": b["from_addr"],

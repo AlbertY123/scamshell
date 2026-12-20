@@ -12,15 +12,7 @@ from urllib.parse import urlsplit, unquote
 
 from .brands import BRANDS, SHORT_BRANDS_NEED_EXACT, all_official_domains
 
-# Second-level public suffixes we care about (a tiny subset of the Public Suffix List).
-_MULTI_PART_SUFFIXES = {
-    "com.au", "net.au", "org.au", "gov.au", "edu.au", "asn.au", "id.au",
-    "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk", "ltd.uk", "plc.uk",
-    "co.nz", "org.nz", "govt.nz", "net.nz", "ac.nz",
-    "com.br", "com.mx", "com.sg", "com.hk", "com.my", "com.ph", "com.cn", "com.tw",
-    "co.jp", "co.kr", "co.za", "co.in", "co.id",
-    "gc.ca", "qc.ca", "on.ca",
-}
+from .privacy import registrable
 
 URL_SHORTENERS = {
     "bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly", "rebrand.ly",
@@ -69,13 +61,8 @@ class DomainReport:
 
 
 def registrable_domain(host: str) -> str:
-    host = host.lower().strip(".")
-    parts = host.split(".")
-    if len(parts) >= 3 and ".".join(parts[-2:]) in _MULTI_PART_SUFFIXES:
-        return ".".join(parts[-3:])
-    if len(parts) >= 2:
-        return ".".join(parts[-2:])
-    return host
+    # Keep reserved test addresses useful for offline analysis only.
+    return registrable(host) or ".".join(host.lower().strip(".").split(".")[-2:])
 
 
 def _levenshtein(a: str, b: str) -> int:

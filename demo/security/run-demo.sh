@@ -243,6 +243,10 @@ setup_canary() {
     warm_sandbox; sb="$(rt_sandbox)" || sb=""
   fi
   [ -n "$sb" ] || { note "The demo agent's sandbox didn't start, so the demo key beats will be skipped."; return 1; }
+  # The original synthetic controls use RDAP. Only the separate demo agent
+  # should receive this extra permission, never either production agent.
+  openshell policy set "$sb" --policy "$REPO/openshell/policy.yaml" --wait >"$LOGF" 2>&1 || {
+    note "Unable to load the demo agent's RDAP controls."; return 1; }
   if hand_key_to_openshell "$sb"; then
     say "OpenShell now holds the demo key and has attached it to the demo agent's sandbox ($sb) only."
     note "The real value stays with OpenShell on this computer: $DEMO_KEY"

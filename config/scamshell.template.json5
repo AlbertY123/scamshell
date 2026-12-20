@@ -70,6 +70,22 @@
     },
   },
 
+  // Successful QR descriptions replace the selected image on the current turn.
+  tools: {
+    media: {
+      models: [{
+        type: "cli", command: "python3",
+        args: ["-I", "{{QUARANTINE_CLI}}", "--media", "--qr", "{{AttachmentPath}}"],
+        capabilities: ["image"], timeoutSeconds: 65, maxChars: 12000, maxBytes: 6291456,
+      }],
+      image: {
+        enabled: true, maxChars: 12000, maxBytes: 6291456,
+        attachments: { mode: "all", maxAttachments: 3 },
+        scope: { default: "deny", rules: [{ action: "allow", match: { channel: "telegram", chatType: "direct" } }] },
+      },
+    },
+  },
+
   messages: {
     // Send the agent's answer straight back to the chat it came from.
     visibleReplies: "automatic",
@@ -89,10 +105,8 @@
 
   plugins: {
     entries: {
-      // Lock 3: every tool call runs in an OpenShell sandbox. Its base policy allows only domain-age
-      // lookups. Everything else that needs the internet needs a key, and each key is an OpenShell
-      // provider that brings its own narrow network rule: the sandbox holds a placeholder, and
-      // OpenShell swaps in the real key only on the one host, path and method the provider names.
+      // Both tool sandboxes start offline. Gmail is attached only to Inbox Guard.
+      // Domain lookups run in their own temporary worker through the local relay.
       openshell: {
         enabled: true,
         config: {
@@ -102,7 +116,7 @@
           mode: "remote",
           // Outside the agent workspaces, owned by you, not writable by others.
           policy: "{{POLICY_PATH}}",
-          // The reputation-key providers you set up, for both agents. Never Gmail.
+          // No shared providers. Only the separate domain worker gets reputation keys.
           providers: {{KEY_PROVIDERS}},
           // Don't hand the sandbox any other key OpenShell finds on this computer (your AI key, say).
           autoProviders: false,

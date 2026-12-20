@@ -86,12 +86,7 @@ def _finish(kind: str, text_for_brands: str, signals: list[dict], ex, country: s
 
     lookups = None
     if online and url_reports:
-        from .intel import lookup_all  # imported lazily so offline runs never touch the network
-        domains = []
-        for r in url_reports:
-            if r["registrable"] and not r["is_official"] and r["registrable"] not in domains:
-                domains.append(r["registrable"])
-        lookups = lookup_all([r["url"] for r in url_reports if not r["is_official"]], domains)
+        lookups = batch_reputation([url_reports])[0]
 
     result = combine(signals, url_reports, lookups)
     hint = result["rule_hint"]
@@ -176,3 +171,46 @@ def check_email(raw: str | bytes, country: str | None = None, online: bool = Fal
         "hidden_text_chars": len(p.hidden_text),
     }
     return _finish("email", f"{p.from_name} {visible}", signals, ex, country, online, {"email": sender})
+
+
+def batch_reputation(groups):
+    """One disposable sandbox per batch. Keep each message's evidence separate."""
+    from . import bridge
+    from .privacy import MAX_LINKS
+    links = list(dict.fromkeys(r["url"] for group in groups for r in group))[:MAX_LINKS]
+    response = bridge.request({"urls": links}) if links else bridge.UNAVAILABLE
+    items = dict(zip(links, response["items"]))
+    output = []
+    for group in groups:
+        matches = [items.get(r["url"], {}) for r in group]
+        lookup = bridge.reputation(matches, response["results"])
+        lookup["quarantine"] = response["status"] if group else "no links"
+        lookup["skipped"] = sum(1 for x in matches if x.get("domain") not in response["results"])
+        output.append(lookup)
+    return output
+
+
+def enrich_batch(reports):
+    for report, lookup in zip(reports, batch_reputation([r["urls"] for r in reports])):
+        report["lookups"] = lookup
+        report.update(combine(report["signals"], report["urls"], lookup))
+        report["rule_hint_label"] = LABELS[report["rule_hint"]]
+
+
+def qr_report(response):
+    # QR data never goes through free-text extraction. In particular a Wi-Fi
+    # password containing a plausible URL must never trigger a lookup.
+    from .bridge import reputation
+    items = response["items"]
+    if not items:
+        return {"input_kind": "qr", "status": response["status"], "rule_hint": "amber",
+                "error": "QR could not be checked. Ask for a clearer crop or a pasted link."}
+    web = [i for i in items if i["kind"] == "web"]
+    lookups = reputation(items, response["results"])
+    result = combine([], web, lookups)
+    if result["rule_hint"] == "green":
+        result["rule_hint"] = "amber"
+    return {"input_kind": "qr", "status": response["status"], "codes": items, **result,
+            "lookups": lookups, "matched_playbooks": _playbooks([], web),
+            "note": "Only domains were eligible for lookup. No destination opened. "
+                    "Non-web and withheld codes cannot be verified. Never certify a QR as safe."}

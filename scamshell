@@ -2,6 +2,9 @@
 # ScamShell command line: setup wizard, health check, quick tries and demos.
 #
 #   ./scamshell try "Your parcel is on hold, pay $1.99 at ..."   check a message right now
+#   ./scamshell quarantine --qr photo.jpg   decode and check a QR image in OpenShell
+#   ./scamshell quarantine --stdin          check links pasted through stdin
+#   ./scamshell demo quarantine             run the live disposable sandbox demonstration
 #   ./scamshell setup      guided setup: OpenClaw, OpenShell, AI model, Telegram, carers, Gmail
 #                          (--yes: take every default, no keyboard; --skip-people: add people later)
 #   ./scamshell doctor     say exactly what's working and what isn't
@@ -171,7 +174,7 @@ install_workspaces() {
   chmod 644 "$ws/family.json" "$wi/family.json"
   mkdir -p "$CFG_DIR"; chmod 700 "$CFG_DIR"
   # The policy must sit outside the agent workspaces, owned by you, not writable by others.
-  install -m 0644 "$REPO/openshell/policy.yaml" "$POLICY_DST"
+  install -m 0644 "$REPO/openshell/quarantine.yaml" "$POLICY_DST"
 }
 
 render_patch() {
@@ -184,13 +187,14 @@ render_patch() {
   # "none".) It holds names, chat ids and who agreed to share with whom, never any messages.
   sandbox_env="$("$PY" "$REPO/scripts/sandbox_env.py" "$country" "$SS_HOME/workspace/family.json")" \
     || { bad "Couldn't read the family list in $SS_HOME/workspace/family.json"; return 1; }
-  providers="$(key_providers_json)"
+  providers="[]"
   "$PY" - "$REPO/config/scamshell.template.json5" "$SS_HOME/openclaw-patch.json5" \
         "$SS_HOME" "$POLICY_DST" "$sandbox_env" "$providers" "$SANDBOX_IMAGE" <<'PY'
-import os, sys
+import os, sys, json
 src, dst, home, policy, sandbox_env, providers, image = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
-for k, v in {"{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy, "{{SANDBOX_IMAGE}}": image,
+cli = os.path.join(os.path.dirname(os.path.dirname(src)), "scripts", "quarantine.py")
+for k, v in {"{{QUARANTINE_CLI}}": json.dumps(cli)[1:-1], "{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy, "{{SANDBOX_IMAGE}}": image,
              "{{SANDBOX_ENV}}": sandbox_env, "{{KEY_PROVIDERS}}": providers}.items():
     text = text.replace(k, v)
 fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -309,7 +313,7 @@ ensure_gateway() {
 
 recreate_sandboxes() {
   # OpenClaw 2026.12 only recreates sandboxes while its gateway is stopped ("offline-only"), and
-  # says so by refusing to run. So: stop the gateway, recreate every sandbox, start the gateway
+  # says so by refusing to run. So: stop the gateway, recreate the two ScamShell sandboxes, start the gateway
   # again. The Telegram bot is offline for the minute or two that takes. Returns 1 if the
   # gateway doesn't come back; a refused recreate is reported but isn't fatal.
   RECREATED=0
@@ -318,11 +322,15 @@ recreate_sandboxes() {
   local i
   for i in 1 2 3 4 5 6; do   # ownership of OpenClaw's state takes a few seconds to be released
     sleep 5
-    if run_t 180 openclaw sandbox recreate --all --force >"$LOG/recreate.log" 2>&1; then RECREATED=1; break; fi
+    if run_t 180 openclaw sandbox recreate --agent scamshell --force >"$LOG/recreate.log" 2>&1 \
+      && run_t 180 openclaw sandbox recreate --agent inbox_guard --force >>"$LOG/recreate.log" 2>&1; then RECREATED=1; break; fi
   done
   [ "$RECREATED" = 1 ] || { warn "OpenClaw wouldn't recreate the sandboxes, so they keep their old settings."; show_log "$LOG/recreate.log" 3; }
-  run_t 240 openclaw gateway start >"$LOG/gateway-restart.log" 2>&1 \
-    || run_t 240 openclaw gateway restart >>"$LOG/gateway-restart.log" 2>&1 || true
+  # CLI readiness can time out at 45s during a normal state migration on WSL.
+  # Wait for health before considering a restart, or startup starts over.
+  run_t 240 openclaw gateway start >"$LOG/gateway-restart.log" 2>&1 || true
+  if wait_gateway 210; then return 0; fi
+  run_t 240 openclaw gateway restart >>"$LOG/gateway-restart.log" 2>&1 || true
   wait_gateway 210
 }
 
@@ -627,7 +635,7 @@ sandbox_selftest() {
 # the real key, the sandbox gets a placeholder, and OpenShell's proxy swaps the key in only on
 # a request to the one host, path and method its profile (openshell/providers/*.yaml) names.
 # A provider also brings its network rule with it, so a sandbox without the Gmail provider
-# has no route to Gmail at all. The reputation keys go to both agents; Gmail goes to Inbox
+# has no route to Gmail at all. The reputation keys go only to the domain worker; Gmail goes to Inbox
 # Guard's sandbox alone.
 PROFILE_DIR="$REPO/openshell/providers"
 GMAIL_PROVIDER="scamshell-gmail"
@@ -711,14 +719,6 @@ migrate_keys() {  # older installs kept the reputation keys in settings.env and 
   [ -n "${URLHAUS_AUTH_KEY:-}" ] && store_key urlhaus "$URLHAUS_AUTH_KEY"
   unset GOOGLE_SAFE_BROWSING_API_KEY URLHAUS_AUTH_KEY
   load_settings
-}
-
-key_providers_json() {  # the providers both agents' sandboxes get, as a JSON list
-  load_settings
-  local list=()
-  [ "${HAS_GOOGLE_SAFE_BROWSING_API_KEY:-}" = 1 ] && list+=("$SB_PROVIDER")
-  [ "${HAS_URLHAUS_AUTH_KEY:-}" = 1 ] && list+=("$UH_PROVIDER")
-  "$PY" -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${list[@]}"
 }
 
 setup_providers() {  # profiles in, old keys moved out of settings.env
@@ -824,7 +824,7 @@ cmd_keys() {
   k="$(ask_secret "URLhaus auth key:")"; [ -n "$k" ] && store_key urlhaus "$k" && changed=1
   k=""
   if [ "$changed" = 1 ] && [ "${1:-}" != "--in-setup" ] && have openclaw; then
-    refresh_sandboxes && ok "Both agents' sandboxes restarted with the new keys"
+    ok "The next domain lookup will use the new keys"
   fi
 }
 
@@ -1345,6 +1345,7 @@ cmd_setup() {
   else warn "Link checks will run without reputation keys. Add them later: ./scamshell keys"; fi
 
   step "5/8  Installing ScamShell into OpenClaw"
+  "$PY" "$REPO/scripts/install_quarantine.py" || die "Could not install the local quarantine relay"
   install_workspaces && ok "Agents and skills installed in $SS_HOME"
   ok "Sandbox policy installed at $POLICY_DST"
   apply_config || die "ScamShell's settings aren't fully in OpenClaw yet."
@@ -1691,7 +1692,7 @@ cmd_doctor() {
   if [ -f "$POLICY_DST" ]; then
     local perm; perm="$(ls -l "$POLICY_DST" | cut -c1-10)"
     case "$perm" in -rw-r--r--|-rw-------|-r--r--r--) ok "Policy installed, not writable by others" ;; *) bad "Policy permissions are $perm"; hint "chmod 644 $POLICY_DST"; problems=$((problems+1)) ;; esac
-    cmp -s "$POLICY_DST" "$REPO/openshell/policy.yaml" && ok "Policy matches the repo" || { warn "Installed policy differs from the repo"; hint "./scamshell update"; }
+    cmp -s "$POLICY_DST" "$REPO/openshell/quarantine.yaml" && ok "Policy matches the repo" || { warn "Installed policy differs from the repo"; hint "./scamshell update"; }
   else bad "Policy not installed"; hint "./scamshell setup"; problems=$((problems+1)); fi
   if have openshell && openshell_up; then
     local id f sb missing=0 st name agent detail
@@ -1753,6 +1754,13 @@ cmd_doctor() {
   if [ "${1:-}" = "--sandbox" ] && have openshell; then sandbox_selftest || problems=$((problems+1))
   else hint "Start a test sandbox too:  ./scamshell doctor --sandbox"; fi
 
+  step "Quarantine"
+  if [ "$(uname -s)" = Darwin ]; then
+    launchctl print "gui/$(id -u)/org.scamshell.quarantine" >/dev/null 2>&1 && ok "Quarantine service installed" || { bad "Quarantine relay missing"; problems=$((problems+1)); }
+  else
+    systemctl --user is-active --quiet scamshell-quarantine && ok "Quarantine relay active" || { bad "Quarantine relay inactive"; problems=$((problems+1)); }
+  fi
+  hint "Test QR isolation and live lookup: ./scamshell demo quarantine"
   step "People"
   family_py list | sed 's/^/  /'
   if have openclaw && [ -f "$TOKEN_FILE" ]; then
@@ -1783,16 +1791,17 @@ from gmail import Gmail; g = Gmail(); g.labels()" >/dev/null 2>"$LOG/gmail.err";
 cmd_update() {
   RERUN=update
   banner
+  build_image || die "The new sandbox image didn't build, so OpenClaw's settings weren't changed."
+  "$PY" "$REPO/scripts/install_quarantine.py" || die "Could not install the local quarantine relay"
   install_workspaces && ok "Rules, skills and policy refreshed"
   setup_providers || warn "Couldn't update the OpenShell credential providers. Check: ./scamshell doctor"
-  if have docker; then
-    build_image || die "The new sandbox image didn't build, so OpenClaw's settings weren't changed."
-  fi
   if have openclaw; then
     apply_config || die "ScamShell's settings aren't fully in OpenClaw yet."
     say "  Restarting ScamShell's sandboxes so they pick up the new rules (their check history restarts)."
     restart_gateway || exit 1   # recreates the sandboxes too (the gateway has to be stopped for that)
-    [ -f "$TOKEN_FILE" ] && { gmail_to_openshell || warn "Gmail isn't attached yet. Run: ./scamshell doctor"; }
+    if [ -f "$TOKEN_FILE" ]; then
+      gmail_to_openshell || { warn "Gmail isn't attached yet. Run: ./scamshell doctor"; return 1; }
+    fi
   fi
 }
 
@@ -1816,6 +1825,7 @@ main() {
   [ "${SCAMSHELL_YES:-0}" = 1 ] && NONINTERACTIVE=1
   case "$cmd" in
     try) cmd_try "$@" ;;
+    quarantine) exec "$PY" -I "$REPO/scripts/quarantine.py" "$@" ;;
     setup) cmd_setup "$@" ;;
     doctor) cmd_doctor "$@" ;;
     model) have openclaw || die "Run ./scamshell setup first."; cmd_model "$@" && restart_gateway ;;
@@ -1823,6 +1833,7 @@ main() {
     keys) cmd_keys "$@" ;;
     family) cmd_family "$@" ;;
     demo)
+      if [ "${1:-}" = quarantine ]; then shift; exec "$PY" -I "$REPO/scripts/quarantine.py" --demo "$@"; fi
       if [ "${1:-}" = carer ]; then shift; exec "$PY" "$REPO/scripts/carer_demo.py" "$@"; fi
       exec bash "$REPO/demo/security/run-demo.sh" "$@" ;;
     test) cmd_test ;;

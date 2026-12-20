@@ -34,6 +34,12 @@ for f in "${files[@]}"; do
       sed "s#^#$f:#" /tmp/secret-scan.$$ | cut -c1-160; hits=$((hits+1))
     fi
   done
+  # Upstream registry contacts in the exact publicsuffix.org snapshot are public.
+  # Still scan credentials above. Recheck all addresses if even one byte changes.
+  if [ "$f" = skills/scam-check/scripts/scamcheck/public_suffix_list.dat ]; then
+    digest="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$f")"
+    if [ "$digest" = 6b5c49ce1c462b04ebeab445561f046fba96546de629df84c0b10765015d278c ]; then continue; fi
+  fi
   # Real-looking email addresses (test data uses example domains and noreply addresses).
   if grep -EnoI '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$f" 2>/dev/null \
      | grep -Eiv "$allow" | grep -Eiv '@([a-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localhost)|noreply|no-reply|users\.noreply\.github\.com|@[a-z0-9.-]*\.(png|jpg|gif)$|@openclaw|@anthropic\.com|@nvidia' \

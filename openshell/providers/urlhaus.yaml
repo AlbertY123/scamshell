@@ -1,10 +1,10 @@
 # OpenShell provider profile: URLhaus (abuse.ch) lookups for the scam checker.
-# Attached to both ScamShell sandboxes only when you gave setup a URLhaus key. The sandbox
+# Attached to the reputation worker only when you gave setup a URLhaus key. The sandbox
 # sees a placeholder in $URLHAUS_AUTH_KEY; OpenShell swaps in the real key only in the
-# Auth-Key header of a POST to /v1/url/ or /v1/host/, sent by python3.
+# Auth-Key header of a POST to /v1/host/, sent by python3.
 id: scamshell-urlhaus
 display_name: ScamShell URLhaus
-description: Look up links and hosts in URLhaus for ScamShell's scam checker.
+description: Look up hosts in URLhaus for ScamShell's scam checker.
 category: data
 credentials:
   - name: auth_key
@@ -20,7 +20,6 @@ endpoints:
     protocol: rest
     enforcement: enforce
     rules:
-      - allow: { method: POST, path: "/v1/url/" }
       - allow: { method: POST, path: "/v1/host/" }
 binaries:
   - /usr/bin/python3

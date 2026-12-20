@@ -18,7 +18,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from scamcheck.core import check_email, check_text  # noqa: E402
+from scamcheck.core import check_email, check_text, qr_report
+from scamcheck.bridge import check_image  # noqa: E402
 
 
 def _looks_like_email(raw: str) -> bool:
@@ -29,6 +30,7 @@ def _looks_like_email(raw: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check a message for scam warning signs.")
     src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--qr", help="Staged image file, decoded only via the OpenShell relay")
     src.add_argument("--text", help="Message text to check")
     src.add_argument("--input", help="Path to a text file (or '-' for stdin)")
     src.add_argument("--eml", help="Path to a raw email (.eml)")
@@ -40,7 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        if args.text is not None:
+        if args.qr:
+            response = check_image(args.qr)
+            report = qr_report(response) if "items" in response else response
+        elif args.text is not None:
             report = check_text(args.text, args.country, args.online)
         elif args.eml:
             with open(args.eml, "rb") as fh:

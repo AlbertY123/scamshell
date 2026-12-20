@@ -122,11 +122,11 @@ def combine(signals: list[dict], url_reports: list[dict], lookups: dict | None =
         sb = lookups.get("safe_browsing") or {}
         if sb.get("status") == "ok" and sb.get("flagged"):
             hard_flags.append("known_bad_link_safe_browsing")
-            reasons.append("Google Safe Browsing lists a link in this message as dangerous.")
+            reasons.append("Google Safe Browsing flags the root of a domain in this message.")
         for u, res in (lookups.get("urlhaus") or {}).items():
             if res.get("status") == "ok" and res.get("flagged"):
-                hard_flags.append("known_bad_link_urlhaus")
-                reasons.append("URLhaus lists a link in this message as spreading malware.")
+                points += 25  # A host can contain unrelated pages. This is not a page match.
+                reasons.append("URLhaus reports active malware on this domain. The exact page was not checked.")
                 break
         for d, res in (lookups.get("domain_age") or {}).items():
             age = res.get("age_days")

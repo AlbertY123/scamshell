@@ -12,7 +12,7 @@ FROM debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bash ca-certificates curl git jq python3 ripgrep \
+ && apt-get install -y --no-install-recommends bash ca-certificates curl git jq python3 ripgrep python3-pil python3-zxing-cpp qrencode \
  && rm -rf /var/lib/apt/lists/*
 
 # The checker, Inbox Guard's sweep and the playbooks, owned by root under /usr, which OpenShell's

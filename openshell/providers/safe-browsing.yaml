@@ -1,5 +1,5 @@
 # OpenShell provider profile: Google Safe Browsing lookups for the scam checker.
-# Attached to both ScamShell sandboxes (through the OpenClaw OpenShell plugin) only when
+# Attached to the separate domain worker only when
 # you gave setup a Safe Browsing key. The sandbox sees a placeholder in
 # $GOOGLE_SAFE_BROWSING_API_KEY; OpenShell swaps in the real key only in the `key` query
 # parameter of a POST to /v4/threatMatches:find, sent by python3.
