@@ -113,6 +113,7 @@
           // Built on this computer by `./scamshell setup` (openshell/sandbox/Dockerfile), so
           // nothing is pulled from a registry. The tag is a hash of the checker baked into it, read-only.
           from: "{{SANDBOX_IMAGE}}",
+          command: "{{OPENSHELL_CLI}}",
           mode: "remote",
           // Outside the agent workspaces, owned by you, not writable by others.
           policy: "{{POLICY_PATH}}",

@@ -16,6 +16,8 @@ def install():
         raise SystemExit("OpenShell is missing")
     env = {"PATH": f"{Path(openshell).parent}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
            "SCAMSHELL_HOME": os.environ.get("SCAMSHELL_HOME", str(home / ".scamshell"))}
+    import named_openshell
+    named_openshell.install(openshell, env["SCAMSHELL_HOME"])
     if sys.platform == "darwin":
         label = "org.scamshell.quarantine"
         unit = home / "Library/LaunchAgents" / (label + ".plist")

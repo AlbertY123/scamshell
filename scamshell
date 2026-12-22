@@ -194,7 +194,9 @@ import os, sys, json
 src, dst, home, policy, sandbox_env, providers, image = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
 cli = os.path.join(os.path.dirname(os.path.dirname(src)), "scripts", "quarantine.py")
-for k, v in {"{{QUARANTINE_CLI}}": json.dumps(cli)[1:-1], "{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy, "{{SANDBOX_IMAGE}}": image,
+adapter = os.path.join(os.path.dirname(policy), "openshell-cli")
+for k, v in {"{{OPENSHELL_CLI}}": json.dumps(adapter)[1:-1], "{{QUARANTINE_CLI}}": json.dumps(cli)[1:-1],
+             "{{SCAMSHELL_HOME}}": home, "{{POLICY_PATH}}": policy, "{{SANDBOX_IMAGE}}": image,
              "{{SANDBOX_ENV}}": sandbox_env, "{{KEY_PROVIDERS}}": providers}.items():
     text = text.replace(k, v)
 fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -311,6 +313,15 @@ ensure_gateway() {
   if wait_gateway 210; then ok "OpenClaw gateway running"; else gateway_failed; return 1; fi
 }
 
+# Some OpenClaw versions reserve live model probes for the offline state owner.
+# Queue only an explicit ownership refusal. Never treat it as a provider response.
+PENDING_PROBE=""
+PROBE_RC=0
+defer_model_probe() {
+  PENDING_PROBE="$1"
+  hint "OpenClaw will test $1 during the scheduled gateway restart."
+}
+
 recreate_sandboxes() {
   # OpenClaw 2026.12 only recreates sandboxes while its gateway is stopped ("offline-only"), and
   # says so by refusing to run. So: stop the gateway, recreate the two ScamShell sandboxes, start the gateway
@@ -326,6 +337,11 @@ recreate_sandboxes() {
       && run_t 180 openclaw sandbox recreate --agent inbox_guard --force >>"$LOG/recreate.log" 2>&1; then RECREATED=1; break; fi
   done
   [ "$RECREATED" = 1 ] || { warn "OpenClaw wouldn't recreate the sandboxes, so they keep their old settings."; show_log "$LOG/recreate.log" 3; }
+  # Do not let an unsuccessful probe strand the gateway offline.
+  if [ -n "$PENDING_PROBE" ]; then
+    PROBE_RC=0
+    probe_model "$PENDING_PROBE" || PROBE_RC=$?
+  fi
   # CLI readiness can time out at 45s during a normal state migration on WSL.
   # Wait for health before considering a restart, or startup starts over.
   run_t 240 openclaw gateway start >"$LOG/gateway-restart.log" 2>&1 || true
@@ -338,6 +354,17 @@ restart_gateway() {
   if recreate_sandboxes; then
     if [ "$RECREATED" = 1 ]; then ok "OpenClaw gateway restarted with ScamShell's settings; sandboxes recreated"
     else ok "OpenClaw gateway restarted with ScamShell's settings"; fi
+    if [ -n "$PENDING_PROBE" ]; then
+      local provider="$PENDING_PROBE"
+      PENDING_PROBE=""
+      case "$PROBE_RC" in
+        0) ok "$provider answered a test question" ;;
+        3) old_keys_help "$(probe_said)"; return 1 ;;
+        4) warn "Could not reach $provider for a test question. Run ./scamshell doctor to check again." ;;
+        5) warn "OpenClaw still needs exclusive access. The live $provider check did not run." ;;
+        *) bad "Could not verify $provider. Check ./scamshell model before continuing."; return 1 ;;
+      esac
+    fi
   else gateway_failed; show_log "$LOG/gateway-restart.log"; return 1; fi
 }
 
@@ -942,7 +969,7 @@ leftover_bad_model() {
 }
 
 probe_model() {  # probe_model PROVIDER: ask the provider a real test question through OpenClaw
-  # 0 answered | 1 didn't answer | 3 old key files block it | 4 couldn't reach it (network, timeout)
+  # 0 answered | 1 didn't answer | 3 old key files block it | 4 couldn't reach it | 5 offline-only
   # What OpenClaw reported goes in $LOG/probe.txt. The gateway isn't needed: the CLI asks directly.
   local rc=0
   run_t 180 openclaw models status --probe --probe-provider "$1" --agent scamshell --json \
@@ -973,6 +1000,10 @@ if results:
     r = results[0]
     print(clean(f"{r.get('status')}: {r.get('error') or ''}"))
     sys.exit(4 if r.get("status") in ("timeout", "rate_limit") else 1)
+for line in texts:
+    if "cannot admit models status --probe" in line.lower() and "requires exclusive offline state ownership" in line.lower():
+        print("Live model checks require the gateway to be stopped.")
+        sys.exit(5)
 print("OpenClaw ran no test for " + prov + (" (exit code " + rc + ")" if rc != "0" else ""))
 sys.exit(1)
 PY
@@ -1008,6 +1039,8 @@ cmd_model() {
       0) skip "AI model $m answers, with a key for every ScamShell agent"
          hint "To change it later: ./scamshell model"; return 0 ;;
       3) old_keys_help "$(probe_said)"; return 1 ;;
+      5) skip "AI model $m configured for every ScamShell agent"
+         defer_model_probe "${m%%/*}"; return 0 ;;
       4) skip "AI model $m with a key for every ScamShell agent"
          warn "Couldn't reach ${m%%/*} for a test question just now: $(probe_said)"
          hint "Check the internet connection. ./scamshell doctor tests it again."; return 0 ;;
@@ -1108,6 +1141,7 @@ PY
     0) ok "$prov answered a test question"
        if [ -n "$(old_key_files)" ]; then hint "OpenClaw still has old key files, now ignored. 'openclaw doctor --fix' archives them."; fi ;;
     3) old_keys_help "$(probe_said)"; return 1 ;;
+    5) defer_model_probe "$prov" ;;
     4) warn "Couldn't reach $prov for a test question just now: $(probe_said)"
        hint "Check the internet connection. ./scamshell doctor tests it again." ;;
     *) warn "$prov didn't answer a test question. OpenClaw says: $(probe_said)"
@@ -1659,6 +1693,7 @@ cmd_doctor() {
         0) ok "${m%%/*} answered a test question"
            if [ -n "$(old_key_files)" ]; then hint "OpenClaw still has old key files, now ignored. 'openclaw doctor --fix' archives them."; fi ;;
         3) old_keys_help "$(probe_said)"; problems=$((problems+1)) ;;
+        5) hint "Model credentials configured. OpenClaw requires the gateway to be stopped for a live test." ;;
         4) warn "Couldn't reach ${m%%/*} for a test question: $(probe_said)" ;;
         *) bad "${m%%/*} didn't answer a test question. OpenClaw says: $(probe_said)"; hint "./scamshell model"; problems=$((problems+1)) ;;
       esac

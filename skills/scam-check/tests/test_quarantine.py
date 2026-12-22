@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -118,20 +117,23 @@ class QuarantineTests(unittest.TestCase):
 
     def test_disposal_before_lookup(self):
         events = []
-        @contextmanager
-        def sandbox(offline, log):
-            events.append(("start", offline))
-            yield "q" if offline else "n"
-            events.append(("end", offline))
+        def shell(action, *args, **kwargs):
+            name = args[args.index("--name") + 1] if action == "create" else args[0]
+            events.append((action, name))
 
         def invoke(name, mode, data):
-            if name == "q":
+            if mode == "inspect":
                 return [worker.inspect_link(RAW)] * 2
             self.assertEqual(json.loads(data), [DOMAIN])
             return {DOMAIN: {}}
-        with patch.object(quarantine, "worker", sandbox), patch.object(quarantine, "invoke", invoke):
+
+        with patch.object(quarantine, "shell", shell), patch.object(quarantine, "invoke", invoke), \
+                patch.object(quarantine, "verify"), patch.object(quarantine, "removed", return_value=True):
             quarantine.process(b"{}\n")
-        self.assertEqual(events, [("start", True), ("end", True), ("start", False), ("end", False)])
+        first = events[0][1]
+        self.assertRegex(first, r"^quarantine-[0-9a-f]{8}$")
+        second = first.replace("quarantine-", "reputation-")
+        self.assertEqual(events, [("create", first), ("delete", first), ("create", second), ("delete", second)])
 
     def test_batch_does_not_mix_evidence(self):
         reports = [core.check_text(RAW), core.check_text("https://example.org/"), core.check_text("Hello")]

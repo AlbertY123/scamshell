@@ -14,8 +14,11 @@ Usage: python3 scripts/sandbox_health.py EXPECTED_IMAGE
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+
+import sandbox_name
 
 AGENTS = ("scamshell", "inbox_guard", "scamshell_redteam")
 
@@ -53,6 +56,11 @@ def check(entries: list[dict], expected: str, phase_of) -> list[tuple[str, str, 
         backend = str(e.get("backendId") or e.get("backend") or "openshell")
         name = str(e.get("containerName") or e.get("name") or "")
         if not agent or backend != "openshell" or not name:
+            continue
+        try:
+            name = sandbox_name.resolve(name, os.environ.get("SCAMSHELL_HOME") or os.path.expanduser("~/.scamshell"))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            rows.append(("bad", name, agent, "Could not verify OpenShell sandbox ownership"))
             continue
         phase = phase_of(name)
         image = str(e.get("image") or "")

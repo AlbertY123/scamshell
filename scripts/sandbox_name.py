@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Find the OpenShell sandbox that OpenClaw runs an agent in.
 
-OpenClaw names each OpenShell sandbox after a hash of the agent and its workspace
-(for example oc-0k3x9...), so the name never contains the agent's id. ScamShell needs
+OpenClaw keeps a hashed runtime ID. The configured CLI maps our two IDs to
+readable OpenShell names and labels each sandbox with its owner. ScamShell needs
 the name to attach the Gmail provider to Inbox Guard's sandbox alone, and the demo
 needs it to read the right denial log.
 
@@ -10,9 +10,8 @@ Usage:
   python3 scripts/sandbox_name.py inbox_guard ~/.scamshell/workspace-inbox
   python3 scripts/sandbox_name.py inbox_guard ~/.scamshell/workspace-inbox --all
 
-Prints the name OpenClaw reports for that agent (`openclaw sandbox list --json`) and
-falls back to the name OpenClaw's OpenShell plugin would give it. With --all it prints
-every candidate, one per line, so a caller can try each.
+Prefer the verified readable name. For older installations, try the registered
+and computed runtime IDs. With --all, print every candidate, one per line.
 """
 from __future__ import annotations
 
@@ -54,6 +53,32 @@ def computed_name(key: str) -> str:
     return "oc-" + _sha(key)[:16]
 
 
+OWNER = "scamshell-runtime"
+
+
+def aliases(home: str) -> dict[str, str]:
+    return {computed_name(scope_key(agent, os.path.join(home, folder))): name
+            for agent, folder, name in (("scamshell", "workspace", "scamshell"),
+                                        ("inbox_guard", "workspace-inbox", "inbox-guard"))}
+
+
+def resolve(runtime: str, home: str, cli=("openshell",)) -> str:
+    """Keep old installations usable, and never adopt an unrelated named sandbox."""
+    name = aliases(home).get(runtime)
+    if not name:
+        return runtime
+    result = subprocess.run([*cli, "sandbox", "get", name, "-o", "json"], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=15)
+    if result.returncode:
+        if "sandbox not found" in result.stderr.lower():
+            return runtime
+        raise RuntimeError(f"Cannot verify OpenShell sandbox {name}")
+    info = json.loads(result.stdout)
+    if info.get("name") != name or (info.get("labels") or {}).get(OWNER) != runtime:
+        raise RuntimeError(f"OpenShell name {name} is already in use by another workspace")
+    return name
+
+
 def listed_names(agent_id: str) -> list[str]:
     """Names OpenClaw itself reports for this agent's OpenShell sandboxes, newest last."""
     try:
@@ -73,8 +98,12 @@ def listed_names(agent_id: str) -> list[str]:
 
 
 def candidates(agent_id: str, workspace: str) -> list[str]:
+    key = computed_name(scope_key(agent_id, workspace))
+    actual = resolve(key, os.path.dirname(os.path.abspath(workspace)))
+    if actual != key:
+        return [actual]
     seen, out = set(), []
-    for n in listed_names(agent_id)[::-1] + [computed_name(scope_key(agent_id, workspace))]:
+    for n in listed_names(agent_id)[::-1] + [key]:
         if n not in seen:
             seen.add(n)
             out.append(n)

@@ -34,6 +34,12 @@ This limits data sent to **reputation services**. Telegram, OpenClaw and your ch
 
 The offline [Public Suffix List](https://publicsuffix.org/list/) is bundled under MPL 2.0. The source and version are in the data file. Refresh from the official [list](https://publicsuffix.org/list/public_suffix_list.dat), verify the checksum in scripts/secret_scan.sh against the official download, run the tests and rebuild when updating it. QR support uses Debian packages for [Pillow](https://python-pillow.org/), [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp) and [qrencode](https://fukuchi.org/works/qrencode/).
 
+## Sandbox names
+
+Run `openshell sandbox list` to see `scamshell` and `inbox-guard`. Each lookup uses a temporary pair such as `quarantine-8849076f` and `reputation-8849076f`. The shared random suffix identifies one check and contains no message data.
+
+OpenClaw still shows its internal `oc-…` IDs. Setup configures the OpenShell plugin's `command` to use [a local adapter](../scripts/named_openshell.py) for just the two agent workspaces. It checks the `scamshell-runtime` label before using a readable name. Older sandboxes keep working under their original IDs until recreated. If another workspace already owns either name, use a separate OpenShell workspace or gateway. Keep the checkout at its installed path.
+
 ## Troubleshooting
 
 `./scamshell doctor` checks the relay. On Linux use `systemctl --user status scamshell-quarantine` and `systemctl --user restart scamshell-quarantine`. On macOS the LaunchAgent is `org.scamshell.quarantine`. Keep the checkout at its installed path. Rerun `python3 scripts/install_quarantine.py` from the checkout to refresh the service after moving it. Reconfigure the media command too if moving the repo.

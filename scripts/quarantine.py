@@ -91,8 +91,8 @@ def removed(name):
 
 
 @contextmanager
-def worker(offline, log):
-    name = ("ss-qr-" if offline else "ss-net-") + secrets.token_hex(6)
+def worker(offline, log, check_id):
+    name = ("quarantine-" if offline else "reputation-") + check_id
     policy = ROOT / "openshell" / ("quarantine.yaml" if offline else "policy.yaml")
     expected = [] if offline else providers()
     args = [v for provider in expected for v in ("--provider", provider)]
@@ -125,7 +125,8 @@ def invoke(name, mode, data):
 def process(data, log=lambda _: None, prove=False):
     if not data or len(data) > bridge.LIMIT or data.count(b"\n") != 1:
         raise ValueError("Invalid request")
-    with worker(True, log) as name:
+    check_id = secrets.token_hex(4)
+    with worker(True, log, check_id) as name:
         if prove:
             evidence = shell("exec", "--no-tty", name, "--", "python3", "-I", "-c", PROBE)
             if evidence.strip() != b"denied":
@@ -146,7 +147,7 @@ def process(data, log=lambda _: None, prove=False):
     response = {"status": "ok", "items": items, "results": {}}
     if domains:
         try:
-            with worker(False, log) as name:
+            with worker(False, log, check_id) as name:
                 outbound = json.dumps(privacy.validated(domains)).encode() + b"\n"
                 log("Lookup     " + outbound.decode().strip())
                 results = invoke(name, "reputation", outbound)
@@ -167,10 +168,11 @@ def supervisor_lost(info):
 
 
 def serve(agent, workspace):
-    name = sandbox_name.computed_name(sandbox_name.scope_key(agent, str(HOME / workspace)))
+    runtime = sandbox_name.computed_name(sandbox_name.scope_key(agent, str(HOME / workspace)))
     retry_after = 0
     while True:
         try:
+            name = sandbox_name.resolve(runtime, str(HOME))
             info = describe(name)
             # Docker Desktop restarts can strand an existing agent in Error.
             # Preserve its workspace and never start an intentionally stopped agent.
