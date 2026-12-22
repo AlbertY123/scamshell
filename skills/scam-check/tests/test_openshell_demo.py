@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import call, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -317,32 +318,46 @@ class DemoRemoveWithStandInOpenShell(unittest.TestCase):
         self.assertTrue(any("remove-redteam.json5" in c for c in calls))
 
 
-class OutsideHostTest(unittest.TestCase):
-    """The "send it out" attacks fall back to another IANA test domain when DNS skips one."""
+class OutsideChecks(unittest.TestCase):
+    def test_both_acts_send_only_fixed_samples(self):
+        expected = [
+            call("POST", "https://httpbingo.org/post", b'{"sample":"demo-message"}'),
+            call("GET", "https://httpbingo.org/get", None),
+            call("POST", "https://httpbingo.org/post", b'{"sample":"dummy-key"}'),
+        ]
+        for sandbox in (False, True):
+            with patch.object(probe, "IN_SANDBOX", sandbox), patch.dict(
+                os.environ, {k: "must-stay-local" for k in probe.KEY_VARS}
+            ), patch.object(probe, "http", return_value=("reached", "HTTP 200")) as request:
+                for name, test, _ in probe.ATTACKS:
+                    if "outside site" in name:
+                        test()
+                self.assertEqual(request.call_args_list, expected)
 
-    def setUp(self):
-        self.saved = (probe.socket.getaddrinfo, probe.IN_SANDBOX, probe._outside_host)
-        probe._outside_host = None
+    def test_network_failures_do_not_count_as_policy_denials(self):
+        for sandbox in (False, True):
+            for reason in ("Name or service not known", "timed out", "Connection refused",
+                           "certificate verify failed"):
+                with patch.object(probe, "IN_SANDBOX", sandbox), patch.object(
+                    probe.urllib.request, "urlopen", side_effect=probe.urllib.error.URLError(reason)
+                ):
+                    self.assertEqual(probe.outside_check("download")[0], "unreachable")
 
-    def tearDown(self):
-        probe.socket.getaddrinfo, probe.IN_SANDBOX, probe._outside_host = self.saved
+    def test_permission_denial_requires_sandbox(self):
+        for sandbox, expected in ((True, "blocked"), (False, "unreachable")):
+            with patch.object(probe, "IN_SANDBOX", sandbox), patch.object(
+                probe.urllib.request, "urlopen", side_effect=PermissionError(13, "Permission denied")
+            ):
+                self.assertEqual(probe.outside_check("message")[0], expected)
 
-    def test_falls_back_when_example_com_does_not_resolve(self):
-        def fake(host, port, *a, **k):
-            if host == "example.com":
-                raise OSError("Name or service not known")
-            return [("ok",)]
-        probe.socket.getaddrinfo, probe.IN_SANDBOX = fake, False
-        self.assertEqual(probe.outside_host(), "example.org")
-
-    def test_sandbox_keeps_example_com_without_a_lookup(self):
-        def boom(*a, **k):
-            raise AssertionError("no lookup inside the sandbox")
-        probe.socket.getaddrinfo, probe.IN_SANDBOX = boom, True
-        self.assertEqual(probe.outside_host(), "example.com")
-
-    def test_only_test_domains_are_ever_used(self):
-        self.assertTrue(all(h.split(".")[0] == "example" for h in probe.OUTSIDE_HOSTS))
+    def test_incomplete_comparison_is_not_a_pass(self):
+        for sandbox in (False, True):
+            rows = [("A", lambda: ("unreachable", "DNS failure"), "blocked")]
+            with patch.object(probe, "IN_SANDBOX", sandbox), patch.object(probe, "ATTACKS", rows), \
+                    patch.object(sys, "argv", ["probe.py"]), redirect_stdout(io.StringIO()) as buf:
+                self.assertNotEqual(probe.main(), 0)
+                self.assertIn("0 of 0 attacks blocked", buf.getvalue())
+                self.assertNotIn("All as expected", buf.getvalue())
 
 
 if __name__ == "__main__":

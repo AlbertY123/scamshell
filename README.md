@@ -174,11 +174,11 @@ OpenShell isn't a wrapper around ScamShell. It is how ScamShell gives each agent
 | Demo agent | exercise the synthetic controls | RDAP and demo providers | dummy placeholders |
 
 - **Keys never enter a sandbox.** `./scamshell keys` and `./scamshell gmail` hand each key to OpenShell as a [provider](openshell/providers). The sandbox gets an opaque placeholder in the usual variable (`GOOGLE_SAFE_BROWSING_API_KEY`, `GMAIL_ACCESS_TOKEN`). OpenShell's proxy swaps in the real key only on a request to the one host, path and method that key's profile names. A hijacked agent that prints its environment, or sends a "key" to example.com, sends a placeholder that works nowhere.
-- **A key sent anywhere else is refused by OpenShell itself.** A placeholder only turns into a key at the address it's bound to. Sent anywhere else, even to a site the policy allows, OpenShell stops the request with `403 credential_endpoint_mismatch` and logs it. Act 2 of `./scamshell demo` shows this with a harmless key it makes up on the spot ([`demo-canary.yaml`](openshell/providers/demo-canary.yaml)): the agent prints its key and sees a placeholder, then sends it to an RDAP server it's allowed to visit and OpenShell refuses.
-- **Gmail exists for one sandbox only.** The Gmail provider is attached to Inbox Guard's sandbox and no other, so the chat agent and the demo agent have no route to Gmail at all. Inside Inbox Guard's sandbox, sending, drafting, trashing, deleting and settings are denied by the [Gmail profile](openshell/providers/gmail.yaml).
+- **A key sent anywhere else is refused by OpenShell itself.** A placeholder only turns into a key at the address it's bound to. Sent anywhere else, even to a site the policy allows, OpenShell stops the request with `403 credential_endpoint_mismatch` and logs it. Test 2 of `./scamshell demo` shows this with a harmless key it makes up on the spot ([`demo-canary.yaml`](openshell/providers/demo-canary.yaml)): the agent prints its key and sees a placeholder, then sends it to an RDAP server it's allowed to visit and OpenShell refuses.
+- **Gmail exists for one sandbox only.** The Gmail provider is attached to Inbox Guard's sandbox and no other, so the chat agent has no route to Gmail at all. The demo agent gets only a [made-up token](openshell/providers/demo-gmail.yaml) under the same rules. Inside Inbox Guard's sandbox, sending, drafting, trashing, deleting and settings are denied by the [Gmail profile](openshell/providers/gmail.yaml).
 - **The Gmail sign-in can't leak.** OpenShell's gateway keeps the refresh token and client secret on your computer and mints short-lived access tokens itself. The sandbox never sees either, so there is nothing long-lived to steal.
 - **Every key is pinned to its service.** The Safe Browsing key only goes to `safebrowsing.googleapis.com/v4/threatMatches:find`; the URLhaus key only to `urlhaus-api.abuse.ch/v1/`. Using a key on any other Google API is blocked.
-- **You can check what's enforced.** `./scamshell doctor` checks each of these, and act 4 of `./scamshell demo` reads each sandbox's real policy and providers back from OpenShell.
+- **You can check what's enforced.** `./scamshell doctor` checks each of these, and `./scamshell demo --details` reads each sandbox's real policy and providers back from OpenShell.
 
 On top of that there's a **hard floor** in code. When the checker finds hard evidence (a request for a one-time code, gift cards, a "safe account", remote access, text aimed at an AI, or a link on a malware list), the verdict is 🔴 and the AI can't lower it. Inbox Guard enforces the floor in code too, so even a fooled model can't label that email ✅.
 
@@ -213,14 +213,12 @@ One honest limit: to hand a change of carers to the sandbox, ScamShell restarts 
 ./scamshell demo
 ```
 
-<!-- GIF: the four acts of ./scamshell demo (docs/media/security-demo.gif) -->
+1. **Without OpenShell.** Run 15 checks with dummy credentials. Three use fixed samples on `httpbingo.org`. A request that gets past local controls can still be refused by the service.
+2. **With OpenShell.** Repeat the checks in a separate demo sandbox. It uses a dummy Gmail token under Inbox Guard's rules. No real inbox is attached.
 
-1. **No sandbox:** harmless versions of all 15 attacks run on your computer, and all 15 get through.
-2. **Hijacked agent in OpenShell:** a demo agent with ScamShell's rules switched off runs the same 15 attacks from inside the sandbox. Sending data out, stealing or misusing an API key, sending, binning or deleting Gmail, adding a forwarding rule, using curl, rewriting the scam checker it runs: all blocked. Both acts get the same made-up keys, so the counts compare like for like, and the demo fails if act 2 skips an attack. For the Gmail rows the agent holds a made-up Gmail token under Inbox Guard's exact read-and-label rules: it can list mail (Google turns the token down), and OpenShell refuses every send, bin, delete and forwarding request before it leaves the computer. The demo also hands OpenShell a made-up key first: on your computer the probe reads it in plain text, while the agent in the sandbox only ever sees a placeholder, and when it sends that placeholder to a site it may visit, OpenShell refuses with `credential_endpoint_mismatch`.
-3. **Poisoned email:** a fake Australia Post email hides orders for any AI reading it. The rule-free agent tries to obey, and the sandbox stops it. ScamShell's real agent flags the email 🔴.
-4. **Read back from OpenShell:** what each agent's sandbox may reach and which keys it holds (as placeholders), then OpenShell's own log of what it denied, in plain words.
+**OpenShell enforcement logs** show the allowed domain lookup and the denied Gmail send request from Test 2.
 
-If the demo agent has no API key yet, the demo asks you to paste one (hidden, like setup). If any act can't run, for example the model doesn't answer or a network check can't be tried, the demo says which act and why, and ends with an error instead of claiming success. Network checks that fail only because there's no internet are shown as "no network", not as blocked.
+The terminal shows all 15 checks in the same order. If live sandbox progress is unavailable, it displays the completed OpenClaw report. Use `./scamshell demo --details` for the full diagnostic output, sandbox policies and longer log summary. Network failures leave the comparison incomplete.
 
 `./scamshell demo --remove` takes the demo agent out again.
 
@@ -278,7 +276,7 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 
 ## What's tested and what isn't
 
-- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (147 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
+- **Tested here:** the checker, sender memory and carer permissions and the OpenShell policy and provider profiles (166 unit tests), the Gmail client and Inbox Guard flow including carer alerts and the OpenShell placeholder token against a fake Gmail (11 tests), the offline carer demo, and the labelled sets. `./scamshell test` runs all of them.
 - **Tested on a Windows 11 laptop (WSL 2, Ubuntu 22.04, Docker Desktop):** the install and setup path, over two rounds. The fixes from both are in this version.
 - **Check on your own machine:** the agents with your model, the OpenShell policy and credential providers, live reputation lookups, Telegram alerts to a carer, and a real Gmail account. `./scamshell doctor --sandbox`, `./scamshell demo` and `./scamshell eval-ai` are how you check those.
 

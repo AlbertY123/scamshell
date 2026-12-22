@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -37,13 +38,12 @@ PROVIDERS = {
     "scamshell-demo-canary": "the demo's made-up key (./scamshell demo)",
     "scamshell-demo-gmail": "the demo's made-up Gmail token, under Inbox Guard's rules (./scamshell demo)",
 }
-HOST_RE = re.compile(r"""["']?host["']?\s*[:=]\s*["']?([A-Za-z0-9.\-]+)""")
 
 
 def run(args: list[str], timeout: int = 60) -> tuple[int, str]:
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
+        return p.returncode, p.stdout if p.returncode == 0 else p.stderr
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
 
@@ -55,21 +55,33 @@ def find_sandbox(agent: str, folder: str) -> str | None:
     return None
 
 
-def hosts(sandbox: str) -> list[str]:
-    code, out = run(["openshell", "policy", "get", sandbox, "--full"])
-    if code != 0:
-        return []
-    seen = []
-    for h in HOST_RE.findall(out):
-        if h not in seen and "." in h:
-            seen.append(h)
-    return seen
+def hosts(sandbox: str) -> list[str] | None:
+    """An effective policy with no network rules is distinct from a failed lookup."""
+    code, out = run(["openshell", "policy", "get", sandbox, "--full", "-o", "json"])
+    if code:
+        return None
+    try:
+        result = json.loads(out)
+        policy = result["policy"]
+        if result["status"] != "effective" or not isinstance(policy, dict) or "version" not in policy:
+            return None
+        seen = []
+        for rule in policy.get("network_policies", {}).values():
+            for endpoint in rule["endpoints"]:
+                host = endpoint["host"]
+                if not isinstance(host, str) or not host:
+                    return None
+                if host not in seen:
+                    seen.append(host)
+        return seen
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
-def providers(sandbox: str) -> list[str]:
+def providers(sandbox: str) -> list[str] | None:
     code, out = run(["openshell", "sandbox", "provider", "list", sandbox])
     if code != 0:
-        return []
+        return None
     return [p for p in PROVIDERS if re.search(rf"\b{re.escape(p)}\b", out)]
 
 
@@ -97,9 +109,13 @@ def main() -> int:
         reach = hosts(sb)
         keys = providers(sb)
         print(f"\n{label}  ·  sandbox {sb}")
-        print("  Can reach:   " + (", ".join(reach) if reach else "(couldn't read the policy)"))
-        print("  Keys, as OpenShell placeholders only:   " +
-              ("; ".join(PROVIDERS[k] for k in keys) if keys else "none"))
+        routes = "(couldn't read the policy)" if reach is None else ", ".join(reach) or "no network endpoints configured"
+        print("  Can reach:   " + routes)
+        names = "(couldn't read providers)" if keys is None else "; ".join(PROVIDERS[k] for k in keys) or "none"
+        print("  Keys, as OpenShell placeholders only:   " + names)
+        if reach is None or keys is None:
+            print("  Gmail:   access could not be verified")
+            continue
         if agent == "scamshell_redteam" and "scamshell-demo-gmail" in keys and "scamshell-gmail" not in keys:
             print("  Gmail:   a made-up token under Inbox Guard's exact rules (demo only): read and label;"
                   " send, delete, trash and settings are denied. Your real inbox isn't attached.")
