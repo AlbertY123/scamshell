@@ -31,11 +31,12 @@
           docker: { env: {{SANDBOX_ENV}} },
         },
         tools: {
-          // Lock 2: OpenClaw tool policy. No web, no browser, no scheduling, no devices,
+          // Layer 2: OpenClaw tool policy. No web, no browser, no scheduling, no devices,
           // no GitHub, and no editing files outside the sandbox scratch area. No Skill Workshop
           // either: an agent that reads scam messages all day must never save a "skill" from one.
-          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "edit", "apply_patch",
-                 "skill_workshop", "codex_*"],  // codex_*: a Codex plugin's own tools, if one is installed
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "github_*", "edit", "apply_patch",
+                 "skill_workshop", "codex_*"],  // github_*: group:github leaves out github_read and github_search,
+                                                // which run outside the sandbox. codex_*: a Codex plugin's tools
         },
       },
       // The background agent that checks new Gmail and labels it. It has no message tool:
@@ -63,7 +64,7 @@
           docker: { env: {{SANDBOX_ENV}} },
         },
         tools: {
-          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "github_*", "group:messaging",
                  "group:sessions", "edit", "apply_patch", "skill_workshop", "codex_*"],
         },
       },

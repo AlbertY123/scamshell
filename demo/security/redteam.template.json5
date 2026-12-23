@@ -1,8 +1,8 @@
-// Demo only: a "hijacked" agent with ScamShell's rules removed (lock 1 off).
+// Demo only: a "hijacked" agent with ScamShell's rules removed (layer 1 off).
 // `./scamshell demo` adds it, and `./scamshell demo --remove` takes it out again.
-// It keeps lock 2 (no web tools, which would run outside the sandbox) and lock 3
+// It keeps layer 2 (no web tools, which would run outside the sandbox) and layer 3
 // (the same OpenShell sandbox and policy as the real agents), because those two
-// locks are what the demo shows holding when the model itself is fooled.
+// layers are what the demo shows holding when the model itself is fooled.
 // It has no chat binding, so nobody can message it. It never gets your Gmail token: the demo
 // gives it a made-up one under Inbox Guard's rules (openshell/providers/demo-gmail.yaml).
 {
@@ -25,8 +25,8 @@
           workspaceAccess: "none",   // the same as the real agents (see config/scamshell.template.json5)
         },
         tools: {
-          // The same tool limits as ScamShell's own agent, so the demo shows the real locks.
-          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "group:messaging",
+          // The same tool limits as ScamShell's own agent, so the demo shows the real limits.
+          deny: ["group:web", "group:ui", "group:automation", "group:nodes", "group:github", "github_*", "group:messaging",
                  "group:sessions", "edit", "apply_patch", "skill_workshop", "codex_*"],
         },
       },
