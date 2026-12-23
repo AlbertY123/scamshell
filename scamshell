@@ -494,9 +494,19 @@ check_platform() {
         hint "Use a distro with Linux 6.2 or newer, such as Ubuntu 24.04, or a free cloud VM (docs/deploy-oracle.md)."
       fi
     fi
-    # OpenClaw's and OpenShell's background services are systemd user services.
+    # OpenClaw's and OpenShell's background services are systemd user services. Look for systemd
+    # itself first: Codespaces and dev containers have a stand-in systemctl that always says yes.
     local bus_err
-    if bus_err="$(run_t 15 systemctl --user show-environment 2>&1 >/dev/null)"; then ok "systemd user services available"
+    if [ ! -d /run/systemd/system ]; then
+      fatal "This computer doesn't run systemd, which OpenClaw and OpenShell need to run in the background."
+      if [ "${CODESPACES:-}" = true ]; then
+        hint "That's how GitHub Codespaces works. Run the full install on Linux, an Apple Silicon Mac or Windows with WSL 2."
+      elif [ "$PLATFORM" = wsl2 ]; then
+        hint "Put these two lines in /etc/wsl.conf, run  wsl --shutdown  in PowerShell, then reopen Ubuntu:"
+        hint "    [boot]"
+        hint "    systemd=true"
+      else hint "Most containers don't have it. Run the full install on a normal Linux computer or server."; fi
+    elif bus_err="$(run_t 15 systemctl --user show-environment 2>&1 >/dev/null)"; then ok "systemd user services available"
     else
       fatal "systemd user services aren't available, so the background services can't run."
       case "$bus_err" in *[Bb]us*) hint "systemd said: user session bus is unavailable." ;; esac
