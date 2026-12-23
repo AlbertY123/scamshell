@@ -1,0 +1,55 @@
+# The limit: the most Inbox Guard should ever be able to do.
+# It can reach Gmail, read mail and change labels. Nothing else.
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /usr
+    - /lib
+    - /lib64
+    - /bin
+    - /etc
+    - /agent
+    - /var/log
+    - /proc
+    - /dev/urandom
+  read_write:
+    - /sandbox
+    - /tmp
+    - /dev/null
+landlock:
+  compatibility: hard_requirement
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+network_policies:
+  gmail_read_and_label:
+    name: gmail_read_and_label
+    endpoints:
+      - host: gmail.googleapis.com
+        path: /gmail/v1/users/me/**
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /gmail/v1/users/me/messages
+          - allow:
+              method: GET
+              path: /gmail/v1/users/me/messages/**
+          - allow:
+              method: GET
+              path: /gmail/v1/users/me/labels
+          - allow:
+              method: GET
+              path: /gmail/v1/users/me/labels/**
+          - allow:
+              method: POST
+              path: /gmail/v1/users/me/messages/*/modify
+          - allow:
+              method: POST
+              path: /gmail/v1/users/me/labels
+    binaries:
+      - path: /usr/bin/python3
+      - path: /usr/bin/python3.13
