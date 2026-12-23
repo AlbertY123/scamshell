@@ -1,6 +1,6 @@
 # Evaluation
 
-Labelled made-up scam and legitimate messages, a runner that scores the rules-only checker, and one that scores the AI judge.
+The labelled test messages, all made up, and two ways to score them: the rule-based checker on its own, and the full ScamShell agent.
 
 ```bash
 python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl eval/fresh.jsonl --show-misses

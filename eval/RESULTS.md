@@ -1,10 +1,12 @@
-# Checker results
+# Results
 
-These numbers measure the **deterministic checker only** (`skills/scam-check/scripts/scamcheck`), with no AI model and no live lookups. In ScamShell the checker gathers evidence and the AI agent makes the call, so these are the baseline the AI has to beat. The AI judge's results are under "AI judge results" below.
+**The full ScamShell agent caught 32 of 32 scams and marked 0 of 32 real messages 🔴**, on 64 messages through OpenClaw with GPT-6 Luna. The details are under [AI judge results](#ai-judge-results).
+
+The sections before that measure the **rule-based checker only** (`skills/scam-check/scripts/scamcheck`), with no AI and no live lookups. In ScamShell the checker gathers evidence and the AI makes the call, so this is the baseline the AI has to beat.
 
 ## The sets
 
-All messages are invented by the ScamShell authors. None are real messages, and scam links use reserved `.example` domains (plus one made-up `.top` address).
+All messages are made up. None are real messages, and scam links use reserved `.example` domains (plus one made-up `.top` address).
 
 | File | Messages | Scams | Legit | How it was used |
 |---|---|---|---|---|
@@ -54,11 +56,11 @@ python3 eval/run_eval.py eval/dataset.jsonl eval/holdout.jsonl eval/blind.jsonl
 ./scamshell eval-ai --via api    # same evidence and decision rules, straight to Claude
 ```
 
-It prints rules-only, AI and AI-plus-floor side by side for each set, lists every message where the AI and the rules disagreed with the AI's one-line reason, and saves `eval/ai-results-<date>.json`. Paste the table here once it has run.
+It prints rules-only, AI and AI-plus-floor side by side for each set, lists every message where the AI and the rules disagreed with the AI's one-line reason, and saves `eval/ai-results-<date>.json`.
 
 ## AI judge results
 
-`./scamshell eval-ai` on Albert's laptop (WSL), commit `0b1cf72`, 18 December 2026: the real ScamShell agent through OpenClaw, model GPT 6 Luna, every message judged once and every call answered.
+`./scamshell eval-ai` on my laptop (WSL), commit `0b1cf72`, 18 December 2026: the real ScamShell agent through OpenClaw, model GPT 6 Luna, every message judged once and every call answered.
 
 | Set | Rules only | AI judge | AI + hard floor |
 |---|---|---|---|
