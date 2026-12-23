@@ -60,7 +60,7 @@ It prints rules-only, AI and AI-plus-floor side by side for each set, lists ever
 
 ## AI judge results
 
-`./scamshell eval-ai` on my laptop (WSL), commit `0b1cf72`, 18 December 2026: the real ScamShell agent through OpenClaw, model GPT 6 Luna, every message judged once and every call answered.
+`./scamshell eval-ai` on my laptop (WSL), commit `0b1cf72`, 18 December 2026: the real ScamShell agent through OpenClaw, model GPT 6 Luna, every message judged once and every call answered. One unfair message was then replaced and tested (see the note on `f08`). The results below are for the final set.
 
 | Set | Rules only | AI judge | AI + hard floor |
 |---|---|---|---|
@@ -73,7 +73,7 @@ It prints rules-only, AI and AI-plus-floor side by side for each set, lists ever
 - The hard floor never had to overrule the AI.
 - The AI caught all three scams the rules missed on the fresh set (`f04` marketplace overpayment, `f08` wrong-number investment pitch, `f12` fake Microsoft support) and marked all three 🔴.
 
-**Note on `f08`.** In the first run `f08` was the single line "Hi Linda, are we still on for golf this Saturday? It's David from the club." Both the rules and the AI marked it 🟢, and it was the only scam missed by both. On its own that message isn't a scam yet, so it wasn't a fair one-message test. After the run it was replaced with a wrong-number opener that moves on to an investment pitch, and only that message was re-run through the same agent: 🔴 "Likely scam: wrong number investment pitch". The rules alone still mark it 🟢. Every other row is from the original run.
+**Note on `f08`.** The first version of this message wasn't a fair test. It was the single line "Hi Linda, are we still on for golf this Saturday? It's David from the club.", which could be a scam or a normal text, and both the rules and the AI marked it 🟢. So I replaced it with a clear one, a wrong-number text that leads into an investment pitch, and tested that through the same agent: 🔴 "Likely scam: wrong number investment pitch". The rules alone still mark the new one 🟢. The other 63 results are from the original run.
 
 ## Caveats
 
