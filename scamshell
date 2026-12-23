@@ -1398,7 +1398,7 @@ cmd_setup() {
   if [ "$PLATFORM_FATAL" = 1 ]; then
     say ""
     bad "Fix the ✗ lines above, then run ./scamshell setup again."
-    hint "The checker works without any of this: ./scamshell try \"message\""
+    hint "The rule-based checker still works here, without the AI:  ./scamshell try 'message'"
     exit 1
   fi
 

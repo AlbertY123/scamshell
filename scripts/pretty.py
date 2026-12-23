@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Show a checker report as a readable card in the terminal. Used by `./scamshell try`.
+"""Show the rule-based checker's report as a readable card. Used by `./scamshell try`.
+
+This is only half of ScamShell: in the full version an AI reads the message with this evidence.
 
   python3 scripts/pretty.py --text "Your parcel is on hold..."
   python3 scripts/pretty.py --eml demo/emails/poisoned-parcel.eml
@@ -40,7 +42,7 @@ def card(rep: dict) -> str:
     lines = [paint(LABEL[hint], "bold", hint) + paint(f"   rules score {rep['score']}/100", "dim")]
     if rep["verdict_floor"] == "red":
         flags = ", ".join(NICE.get(f, f.replace("_", " ")) for f in rep["hard_flags"])
-        lines.append(paint("Hard evidence (the AI can't overrule this): ", "bold") + flags)
+        lines.append(paint("Serious finding: ", "bold") + flags)
     lines.append("")
     if not rep["signals"] and not rep["urls"]:
         lines.append("Checked for pressure tactics, payment and code requests, sender tricks and hidden text.")
@@ -77,8 +79,16 @@ def card(rep: dict) -> str:
         lines.append("")
         lines.append(paint("📣 Report it to " + adv.get("report_name", "the official service") + ": ", "bold") + adv["report_link"])
     lines.append("")
-    lines.append(paint("This is the evidence. In chat, the ScamShell agent reads it with the message and makes the call.", "dim"))
-    top = "╭─ " + paint("🛡️  ScamShell", "bold") + " " + "─" * (width - 16)
+    lines.append(paint("This is only the rule-based checker, not the full ScamShell.", "bold"))
+    if rep["verdict_floor"] == "red":
+        note = ("The full version also has an AI that reads the message with this evidence. But this finding is "
+                "serious, so it overrides the AI: the message is always marked as a scam.")
+    else:
+        note = ("In the full version, an AI reads the message with this evidence and decides. "
+                "Serious findings, like orders aimed at an AI, override it and are always marked as a scam.")
+    lines += textwrap.wrap(note, width - 2)
+    title = "ScamShell: rule-based check only"
+    top = "╭─ " + paint("🛡️  " + title, "bold") + " " + "─" * (width - 7 - len(title))
     body = ["│ " + l for l in lines]
     return "\n".join([top, *body, "╰" + "─" * (width + 1)])
 

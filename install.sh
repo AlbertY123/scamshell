@@ -29,8 +29,8 @@ fi
 
 cd "$DIR"
 say ""
-say "Downloaded. Try the checker right away with no setup:"
-say "  cd $DIR && ./scamshell try \"Your parcel is on hold, pay \$1.99 at https://auspost-redeliver.example\""
+say "Downloaded. You can try the rule-based checker right away, with no setup and no AI:"
+say "  cd $DIR && ./scamshell try 'Your parcel is on hold, pay \$1.99 at https://auspost-redeliver.example'"
 say ""
 # When piped from curl, stdin is the script, so give the wizard the terminal.
 if [ -t 1 ] && [ -r /dev/tty ]; then
