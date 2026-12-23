@@ -12,11 +12,16 @@ DIR="${SCAMSHELL_DIR:-$HOME/scamshell}"
 
 say() { printf '%s\n' "$*"; }
 command -v git >/dev/null || { say "ScamShell needs git. Install it first (macOS: xcode-select --install; Ubuntu: sudo apt install git)."; exit 1; }
-command -v python3 >/dev/null || { say "ScamShell needs Python 3.10 or newer. Get it from python.org."; exit 1; }
+command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+  || { say "ScamShell needs Python 3.10 or newer. Get it from python.org, open a new terminal and run this again."; exit 1; }
 
 if [ -d "$DIR/.git" ]; then
   say "Updating ScamShell in $DIR…"
-  git -C "$DIR" pull --ff-only
+  git -C "$DIR" pull --ff-only || { say "Couldn't update $DIR. If you changed files there, commit or undo them, then run this again."; exit 1; }
+elif [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+  say "$DIR already exists and isn't a ScamShell download. Pick another folder:"
+  say "  curl -fsSL https://raw.githubusercontent.com/AlbertY123/scamshell/main/install.sh | SCAMSHELL_DIR=~/scamshell-app bash"
+  exit 1
 else
   say "Downloading ScamShell to $DIR…"
   git clone --depth 1 "$REPO_URL" "$DIR"

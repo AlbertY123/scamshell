@@ -42,7 +42,7 @@ if ! command -v openclaw >/dev/null && [ ! -x "$HOME/.openclaw/bin/openclaw" ]; 
   curl -fsSL --proto '=https' --tlsv1.2 https://openclaw.ai/install.sh | bash -s -- --no-onboard --no-prompt
 fi
 export PATH="$HOME/.openclaw/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
-command -v openclaw >/dev/null && ok "OpenClaw $(openclaw --version 2>/dev/null | head -1)" || echo "  ! OpenClaw installed but not on PATH yet; log out and back in."
+command -v openclaw >/dev/null && ok "$(openclaw --version 2>/dev/null | head -1)" || echo "  ! OpenClaw installed but not on PATH yet; log out and back in."
 
 grep -q 'scamshell-path' "$HOME/.bashrc" 2>/dev/null || \
   echo 'export PATH="$HOME/.openclaw/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"  # scamshell-path' >> "$HOME/.bashrc"
