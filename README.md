@@ -74,10 +74,11 @@ It answers with a verdict and the reasons:
 │ Looks like: hi mum
 ```
 
-You can also see what a carer gets, with made-up people:
+Two more to try:
 
 ```bash
-./scamshell demo carer
+./scamshell try --eml demo/emails/poisoned-parcel.eml   # an email with hidden orders for the AI
+./scamshell demo carer                                  # what a carer sees, with made-up people
 ```
 
 The full ScamShell gives this evidence to an AI, which reads the message and decides. If the checker finds something serious, like prompt injection, it overrides the AI and the message is always 🔴. The rules alone caught 29 of my 32 test scams. With the AI, it caught all 32.
