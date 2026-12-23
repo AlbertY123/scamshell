@@ -73,8 +73,6 @@ docker run --rm hello-world
 
 ## 4. Install ScamShell
 
-The repo is private until you make it public, so on the VM either sign in to GitHub (`gh auth login`, or a deploy key), or copy the folder from your computer with `scp -r`.
-
 ```bash
 cd ~
 git clone https://github.com/AlbertY123/scamshell.git
@@ -82,7 +80,7 @@ cd scamshell
 ./scamshell setup
 ```
 
-The wizard checks the machine (Arm, Landlock, Docker), offers to install OpenClaw and NVIDIA OpenShell with their official installers, asks for your model key through OpenClaw's own setup, connects your Telegram bot and pairs your account. Then:
+The wizard checks the machine (Arm, Landlock, Docker), offers to install OpenClaw and NVIDIA OpenShell with their official installers, asks for your model key, connects your Telegram bot and pairs your account. Then:
 
 ```bash
 ./scamshell doctor
@@ -92,7 +90,7 @@ Fix anything marked ✗ from the top down, then forward a message to your bot fr
 
 ## 5. Keep it running
 
-OpenShell's installer runs its gateway as a systemd user service. OpenClaw's gateway should run as a service too; if OpenClaw's own setup didn't install one, run `openclaw onboard --install-daemon`. Because you enabled lingering in step 3, both keep running after you close SSH and come back after a reboot.
+OpenShell's installer runs its gateway as a systemd user service. ScamShell's setup does the same for OpenClaw's gateway. Because you enabled lingering in step 3, both keep running after you close SSH and come back after a reboot.
 
 Check after a reboot (`sudo reboot`, wait a minute, SSH back in):
 

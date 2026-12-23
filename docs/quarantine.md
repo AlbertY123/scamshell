@@ -1,24 +1,44 @@
-# Checking a link without sharing the full address
+# Checking links and QR codes privately
 
-Forward a QR photo or a message containing a link to your paired Telegram bot. Send one clear image at a time with the entire white border visible. A payment request is easier to assess if you include the sender's claim in the caption.
+Links and QR codes can carry an email address, a customer ID or a login token. If ScamShell sent the whole link to a lookup service, that would go with it. So each check uses two throwaway OpenShell sandboxes:
 
-## Try it on your computer
+1. **`quarantine`** has no internet. It decodes the link or QR code and keeps only the domain.
+2. **`reputation`** gets only that domain, and looks it up with RDAP, URLhaus and Google Safe Browsing.
 
-After setup, run these commands in the repo on Linux, WSL or macOS.
+Both are deleted after the check. ScamShell never opens the link itself.
+
+![A link goes into the quarantine sandbox, only the domain comes out, and the reputation sandbox looks it up.](images/link-check.png)
+
+## Setup
+
+There's nothing extra to set up. `./scamshell setup` installs it with everything else, and RDAP needs no key. For stronger checks, add free Safe Browsing and URLhaus keys with `./scamshell keys`.
+
+## Make sure it works
 
 ```bash
 ./scamshell demo quarantine
-./scamshell quarantine --qr demo/quarantine/parcel.png
-./scamshell quarantine --stdin
 ```
 
-For the last command paste the text, press Enter and then Ctrl-D. Add `--json` for structured results. The existing `./scamshell try` remains offline. The demo uses real OpenShell and network services. RDAP needs no API key. URLhaus and Google Safe Browsing are optional.
+It uses [this made-up QR code](../demo/quarantine/parcel.png), which holds a fake recipient ID, email and payment token on `example.com`. You should see:
 
-![Synthetic QR containing a fictitious parcel request on example.com](../demo/quarantine/parcel.png)
+- both sandbox names, ending in the same random letters and numbers
+- `Blocked` when the first sandbox tries to reach the internet
+- the parts of the link that were removed
+- only `example.com` passed on to the second sandbox
+- which lookup services answered
 
-The sample mentions Australia Post on a subdomain of the reserved example.com domain. It contains a synthetic recipient, port, path, query and fragment. To reproduce the demo, send this PNG as a Telegram photo with the caption “I got this from Australia Post asking me to pay $2 for redelivery. Should I pay?” Use a test account with no carers if you don't want an alert.
+`no_key`, `unavailable` and `skipped` mean a service didn't check the domain. They don't mean the link is clean. If no service answers, the demo exits with an error.
 
-Watch the terminal while the demo runs. It prints live sandbox names, the result of an outbound TCP permission check against a documentation-only test address, the fields removed, the exact domain list sent to the second sandbox and which providers answered. A timeout or DNS error does not pass the permission check. No code visits the QR destination. `no_key`, `unavailable` and `skipped` are not clean results. The demo exits unsuccessfully if no reputation service answers.
+To test it through Telegram, send that QR code to your bot as a photo with the caption "I got this from Australia Post asking me to pay $2 for redelivery. Should I pay?" If you have a carer set up, they'll get an alert.
+
+To check something of your own:
+
+```bash
+./scamshell quarantine --qr photo.jpg    # a QR image
+./scamshell quarantine --stdin           # paste text with a link, press Enter, then Ctrl-D
+```
+
+Send one clear photo at a time, with the white border around the QR code showing.
 
 ## How it works
 
