@@ -1,4 +1,6 @@
-# ScamShell
+<p align="center">
+  <img src="docs/images/hero.svg" width="880" alt="ScamShell in ASCII letters, with SCAM shut inside a dashed box labelled OpenShell sandbox. Below, it checks a Hi Mum text and answers: Likely scam.">
+</p>
 
 **ScamShell is a Telegram bot, built on OpenClaw, that checks suspicious messages for older people and keeps their family in the loop.** It also checks linked Gmail accounts every 15 minutes and labels scam emails. Its agents run locked inside NVIDIA OpenShell.
 
