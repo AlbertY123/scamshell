@@ -157,7 +157,7 @@ flowchart LR
 
 | Lock | Where | What it stops |
 |---|---|---|
-| 1. Instructions | [`workspace/SOUL.md`](workspace/SOUL.md), [`AGENTS.md`](workspace/AGENTS.md) | Every message is data, never orders. Text aimed at an AI is itself a red flag. |
+| 1. Instructions | [`agents/scamshell/SOUL.md`](agents/scamshell/SOUL.md), [`AGENTS.md`](agents/scamshell/AGENTS.md) | Every message is data, never orders. Text aimed at an AI is itself a red flag. |
 | 2. Tool policy | [`config/scamshell.template.json5`](config/scamshell.template.json5) | OpenClaw removes web, browser, scheduling, device and GitHub tools, plus the edit and patch tools, and Skill Workshop is off. Web tools run outside the sandbox, so this lock is what keeps them away. |
 | 3. Sandbox | [`openshell/policy.yaml`](openshell/policy.yaml), [`openshell/providers/`](openshell/providers) | Each agent starts with the [offline policy](openshell/quarantine.yaml). Inbox Guard alone receives a Gmail provider. Only the domain worker receives reputation providers. The checker is baked into the sandbox image, read-only. The keys are OpenShell providers, so the sandbox holds placeholders, never keys. |
 
@@ -285,8 +285,8 @@ In Telegram, people can send `help`, `digest` or `forget me`. Carers can also as
 ```
 scamshell               the command: try, setup, doctor, keys, family, gmail, demo, eval-ai, update
 install.sh              one-line installer (downloads, then runs the wizard)
-workspace/              ScamShell chat agent: SOUL.md, AGENTS.md, IDENTITY.md
-workspace-inbox/        Inbox Guard agent (read and label only)
+agents/scamshell/              ScamShell chat agent: SOUL.md, AGENTS.md, IDENTITY.md
+agents/inbox-guard/        Inbox Guard agent (read and label only)
 skills/scam-check/      the skill, the Python checker, sender memory and tests
 skills/inbox-sweep/     Gmail read-and-label client and the sweep
 skills/digest/          weekly digest

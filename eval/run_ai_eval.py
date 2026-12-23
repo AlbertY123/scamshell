@@ -20,7 +20,7 @@ applies ScamShell's hard-evidence rule in code, as the Inbox Guard does, so you 
 whether the floor ever had to step in.
 
 --via openclaw sends each message as "[scamshell-eval] ..." so the agent judges it
-normally but skips sender memory and Family Circle (see workspace/AGENTS.md).
+normally but skips sender memory and Family Circle (see agents/scamshell/AGENTS.md).
 --via api needs the Anthropic Python SDK (pip install anthropic) and a credential:
 `ant auth login`, or ANTHROPIC_API_KEY.
 """

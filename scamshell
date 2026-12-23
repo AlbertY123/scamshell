@@ -161,8 +161,8 @@ install_workspaces() {
   # Copy the agent rules and skills out of the repo, so personal files never live in it.
   local ws="$SS_HOME/workspace" wi="$SS_HOME/workspace-inbox"
   mkdir -p "$ws/skills" "$wi/skills"
-  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/workspace/$f" "$ws/$f"; done
-  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/workspace-inbox/$f" "$wi/$f"; done
+  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/agents/scamshell/$f" "$ws/$f"; done
+  for f in SOUL.md AGENTS.md IDENTITY.md; do cp "$REPO/agents/inbox-guard/$f" "$wi/$f"; done
   rm -rf "$ws/skills/scam-check" "$ws/skills/digest" "$ws/skills/playbooks" \
          "$wi/skills/scam-check" "$wi/skills/inbox-sweep"
   for s in scam-check digest playbooks; do cp -R "$REPO/skills/$s" "$ws/skills/$s"; done

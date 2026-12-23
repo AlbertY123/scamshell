@@ -170,7 +170,7 @@ class SameTestInBothActs(unittest.TestCase):
         with open(os.path.join(ROOT, "demo", "security", "run-demo.sh"), encoding="utf-8") as fh:
             text = fh.read()
         self.assertIn("couldn't be tried here", text)
-        self.assertIn('GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" "$PY"', text)  # act 1 gets the same token
+        self.assertIn('GMAIL_ACCESS_TOKEN="$DEMO_GMAIL_TOKEN" "$PY"', text)  # Test 1 gets the same token
 
 
 class DemoGmailProfile(unittest.TestCase):
