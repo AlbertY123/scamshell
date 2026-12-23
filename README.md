@@ -1,6 +1,11 @@
-<p align="center">
-  <img src="docs/images/hero.svg" width="880" alt="ScamShell in ASCII letters, with SCAM shut inside a dashed box labelled OpenShell sandbox. Below, it checks a Hi Mum text and answers: Likely scam.">
-</p>
+```text
+███████╗ ██████╗ █████╗ ███╗   ███╗███████╗██╗  ██╗███████╗██╗     ██╗
+██╔════╝██╔════╝██╔══██╗████╗ ████║██╔════╝██║  ██║██╔════╝██║     ██║
+███████╗██║     ███████║██╔████╔██║███████╗███████║█████╗  ██║     ██║
+╚════██║██║     ██╔══██║██║╚██╔╝██║╚════██║██╔══██║██╔══╝  ██║     ██║
+███████║╚██████╗██║  ██║██║ ╚═╝ ██║███████║██║  ██║███████╗███████╗███████╗
+╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝     ╚═╝╚══════╝╚═╝  ╚═╝╚══════╝╚══════╝╚══════╝
+```
 
 **ScamShell is a Telegram bot, built on OpenClaw, that checks suspicious messages for older people and keeps their family in the loop.** It also checks linked Gmail accounts every 15 minutes and labels scam emails. Its agents run locked inside NVIDIA OpenShell.
 
@@ -51,6 +56,22 @@ It never opens a link from a message, replies to a sender, sends or deletes emai
 ```bash
 git clone https://github.com/AlbertY123/scamshell.git && cd scamshell
 ./scamshell try 'Hi Mum, I dropped my phone, this is my new number. Can you send $600 for rent today?'
+```
+
+It answers with a verdict and the reasons:
+
+```text
+╭─ 🛡️  ScamShell: rule-based check only ─────────────────────────────────────
+│ 🔴 Likely scam   rules score 62/100
+│
+│ Why
+│  • It's a 'Hi Mum/Dad, new number' message. Call your child on their old
+│    number before doing anything.
+│  • It asks you to transfer money or pay a bill for someone. Always confirm
+│    by calling them on a number you already know.
+│  • A 'new number' message that quickly asks for money is the classic Hi Mum scam.
+│
+│ Looks like: hi mum
 ```
 
 Two more to try:
