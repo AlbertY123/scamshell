@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
 # ScamShell command line: setup wizard, health check, quick tries and demos.
 #
-#   ./scamshell try "Your parcel is on hold, pay $1.99 at ..."   check a message right now
-#   ./scamshell quarantine --qr photo.jpg   decode and check a QR image in OpenShell
-#   ./scamshell quarantine --stdin          check links pasted through stdin
-#   ./scamshell demo quarantine             run the live disposable sandbox demonstration
-#   ./scamshell setup      guided setup: OpenClaw, OpenShell, AI model, Telegram, carers, Gmail
-#                          (--yes: take every default, no keyboard; --skip-people: add people later)
-#   ./scamshell doctor     say exactly what's working and what isn't
-#   ./scamshell model      change the AI provider, key or model
-#   ./scamshell family     see, add or link carers and the people they look after
-#   ./scamshell gmail      connect Gmail to Inbox Guard (read and label only)
-#   ./scamshell keys       add free link-reputation keys (kept by OpenShell, not the sandbox)
-#   ./scamshell demo       the security demo: try to break out, watch OpenShell block it
-#   ./scamshell demo carer what a carer sees (offline, nothing to set up)
-#   ./scamshell test       run the tests and the labelled message sets
-#   ./scamshell eval-ai    score the real AI agent on messages it has never seen
-#   ./scamshell update     copy the latest rules and skills into your agents
+#   ./scamshell          lists every command
+#   ./scamshell setup    starts the setup wizard
 #
 # Works with bash 3.2+ (macOS) and Linux, including Windows WSL 2. Setup is safe to run
 # again: finished steps are skipped and it says so. Nothing here sends your data anywhere
@@ -96,6 +82,34 @@ ask_secret() {
 yes_no() {  # yes_no "Question" Y|N
   local a; a="$(ask "$1 (y/n)" "${2:-Y}")"
   case "$a" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+# SCAM in red, SHELL next to it. Narrow terminals get one line.
+logo() {
+  local i cols
+  local scam=(
+    '███████╗ ██████╗ █████╗ ███╗   ███╗'
+    '██╔════╝██╔════╝██╔══██╗████╗ ████║'
+    '███████╗██║     ███████║██╔████╔██║'
+    '╚════██║██║     ██╔══██║██║╚██╔╝██║'
+    '███████║╚██████╗██║  ██║██║ ╚═╝ ██║'
+    '╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝     ╚═╝'
+  )
+  local shell=(
+    '███████╗██╗  ██╗███████╗██╗     ██╗     '
+    '██╔════╝██║  ██║██╔════╝██║     ██║     '
+    '███████╗███████║█████╗  ██║     ██║     '
+    '╚════██║██╔══██║██╔══╝  ██║     ██║     '
+    '███████║██║  ██║███████╗███████╗███████╗'
+    '╚══════╝╚═╝  ╚═╝╚══════╝╚══════╝╚══════╝'
+  )
+  cols="$(tput cols 2>/dev/null || echo 80)"
+  say ""
+  if [ "$cols" -lt 78 ]; then say "  ${B}${R}SCAM${N}${B}SHELL${N}"
+  else for i in 0 1 2 3 4 5; do printf ' %s%s%s%s\n' "$R" "${scam[$i]}" "$N" "${shell[$i]}"; done; fi
+  say ""
+  say "  ${D}Checks suspicious messages for the people you look after.${N}"
+  say "  ${D}Built on OpenClaw and NVIDIA OpenShell.${N}"
 }
 
 banner() {
@@ -1380,7 +1394,8 @@ cmd_setup() {
     esac
     shift
   done
-  banner
+  logo
+  say ""
   say "Setup takes about 10 minutes. You can stop any time and run ${B}./scamshell setup${N}"
   say "again: finished steps are skipped and it tells you so."
   if ! interactive; then
@@ -1912,7 +1927,37 @@ cmd_test() {
   return "$rc"
 }
 
-cmd_help() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+cmd_help() {
+  logo
+  cat <<TXT
+
+  ${B}Try the rule-based checker${N} ${D}(no setup, no keys, no AI)${N}
+    ./scamshell try 'message'         check a message right here
+    ./scamshell try --eml FILE        check an email
+    ./scamshell demo carer            what a carer sees, with made-up people
+
+  ${B}Set up the full ScamShell${N} ${D}(about 10 minutes)${N}
+    ./scamshell setup                 OpenClaw, OpenShell, AI model, Telegram, people
+    ./scamshell gmail                 connect Gmail to Inbox Guard (read and label only)
+    ./scamshell keys                  add free Safe Browsing and URLhaus keys
+    ./scamshell doctor --sandbox      check that everything works
+
+  ${B}See OpenShell block things${N}
+    ./scamshell demo                  the same 15 attacks, without and with OpenShell
+    ./scamshell demo quarantine       check a QR code in two throwaway sandboxes
+
+  ${B}Change things${N}
+    ./scamshell family                see, add or link people and carers
+    ./scamshell model                 change the AI provider, key or model
+    ./scamshell update                apply a new version after git pull
+
+  ${B}Test it${N}
+    ./scamshell test                  unit tests and the labelled messages
+    ./scamshell eval-ai               score the real agent on 64 messages
+    ./scamshell quarantine --qr FILE  check your own QR image (or --stdin for text)
+
+TXT
+}
 
 main() {
   local cmd="${1:-help}"; shift || true
