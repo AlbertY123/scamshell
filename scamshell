@@ -1314,7 +1314,14 @@ pair_person() {
 family_py() { "$PY" "$REPO/scripts/family.py" "$@"; }
 
 
-consent_question() {  # consent_question PERSON CARER -> 0 if they agree
+consent_question() {  # consent_question PERSON CARER -> 0 if they agree (PERSON "you" is whoever is at the keyboard)
+  if [ "$1" = you ]; then
+    say "  ${B}You decide what $2 sees.${N} With your OK, $2 gets a short heads-up when ScamShell"
+    say "  catches a likely scam sent to you (the kind of scam and what to do, never the message"
+    say "  itself), and can ask ScamShell how you're doing."
+    yes_no "Are you OK with that? (You can change your mind any time.)" N
+    return
+  fi
   say "  ${B}$1 decides what $2 sees.${N} With $1's OK, $2 gets a short heads-up when ScamShell"
   say "  catches a likely scam sent to $1 (the kind of scam and what to do, never the message"
   say "  itself), and can ask ScamShell how $1 is doing."
