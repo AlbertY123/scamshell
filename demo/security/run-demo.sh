@@ -64,6 +64,12 @@ case "$option" in
         openshell provider get "$p" >/dev/null 2>&1 && { openshell provider delete "$p" >/dev/null 2>&1 \
           && say "Demo key $p removed from OpenShell." || say "Couldn't delete the demo key. Try: openshell provider delete $p"; }
       done
+      # Only ever the demo's own sandbox, never the two ScamShell uses.
+      case "$rt" in
+        ""|scamshell|inbox-guard) ;;
+        *) openshell sandbox delete "$rt" >/dev/null 2>&1 && say "Demo sandbox $rt removed." \
+             || say "Couldn't delete the demo sandbox. Try: openshell sandbox delete $rt" ;;
+      esac
     fi
     openclaw config patch --file "$REPO/demo/security/remove-redteam.json5" >/dev/null \
       && rm -rf "$SS_HOME/workspace-redteam" && say "Demo agent removed." ; exit $? ;;

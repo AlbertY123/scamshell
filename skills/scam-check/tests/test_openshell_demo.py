@@ -360,5 +360,30 @@ class OutsideChecks(unittest.TestCase):
                 self.assertNotIn("All as expected", buf.getvalue())
 
 
+
+class RemoveDemo(unittest.TestCase):
+    """`demo --remove` deletes the demo's own sandbox, and never one that ScamShell uses."""
+
+    def remove(self, mapped):
+        import os, pathlib, stat, subprocess, tempfile
+        root = pathlib.Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            fakes = {"openshell": f'echo "$*" >> {d}/calls; [ "$2" != get ]', "openclaw": "exit 0", "python3": f"echo '{mapped}'"}
+            for name, body in fakes.items():
+                (d / name).write_text(f"#!/bin/bash\n{body}\n")
+                (d / name).chmod(stat.S_IRWXU)
+            env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "SCAMSHELL_HOME": str(d / "home"), "PYTHON": str(d / "python3")}
+            r = subprocess.run(["bash", str(root / "demo/security/run-demo.sh"), "--remove"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            calls = (d / "calls").read_text() if (d / "calls").exists() else ""
+            return [c for c in calls.splitlines() if c.startswith("sandbox delete")]
+
+    def test_deletes_only_its_own_sandbox(self):
+        self.assertEqual(self.remove("oc-demo"), ["sandbox delete oc-demo"])
+        for name in ("", "scamshell", "inbox-guard"):
+            self.assertEqual(self.remove(name), [])
+
+
 if __name__ == "__main__":
     unittest.main()
