@@ -160,13 +160,13 @@ mkdir -p "$LOG" 2>/dev/null || true
 cmd_try() {
   have "$PY" || die "Python 3 is needed. Install it from python.org."
   if [ "${1:-}" = "--eml" ]; then
-    "$PY" "$REPO/scripts/pretty.py" --eml "${2:?give an .eml file}"
+    "$PY" "$REPO/scripts/pretty.py" --eml="${2:-}"
   elif [ $# -gt 0 ]; then
-    "$PY" "$REPO/scripts/pretty.py" --text "$*"
+    "$PY" "$REPO/scripts/pretty.py" --text="$*"
   else
     say "Paste the message, then press Enter and Ctrl-D:"
     local text; text="$(cat)"
-    "$PY" "$REPO/scripts/pretty.py" --text "$text"
+    "$PY" "$REPO/scripts/pretty.py" --text="$text"
   fi
 }
 

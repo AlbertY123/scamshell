@@ -100,10 +100,22 @@ def main() -> int:
     g.add_argument("--eml")
     ap.add_argument("--country", default=os.environ.get("SCAMSHELL_COUNTRY", "AU"))
     a = ap.parse_args()
-    if a.eml:
-        with open(a.eml, "rb") as fh:
-            rep = check_email(fh.read(), a.country)
+    if a.eml is not None:
+        path = a.eml
+        if path and not os.path.exists(path):  # the demo emails work from any folder
+            path = os.path.join(ROOT, path)
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            print(f"Can't open the email file: {a.eml or '(no file given)'}\n"
+                  "Try the demo one:  ./scamshell try --eml demo/emails/poisoned-parcel.eml", file=sys.stderr)
+            return 1
+        rep = check_email(raw, a.country)
     else:
+        if not a.text.strip():
+            print("There's no message to check. Put it in quotes:  ./scamshell try 'message'", file=sys.stderr)
+            return 1
         rep = check_text(a.text, a.country)
     print(card(rep))
     return 0
