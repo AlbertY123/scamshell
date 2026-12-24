@@ -1403,8 +1403,8 @@ cmd_setup() {
   done
   logo
   say ""
-  say "Setup takes about 10 minutes. You can stop any time and run ${B}./scamshell setup${N}"
-  say "again: finished steps are skipped and it tells you so."
+  say "Setup takes about 10 minutes, or up to 25 on a slower computer. You can stop any time"
+  say "and run ${B}./scamshell setup${N} again: finished steps are skipped and it tells you so."
   if ! interactive; then
     warn "No keyboard (or --yes): every question takes its default answer."
     hint "Steps that need you to paste a key or type a pairing code stop with a message instead of waiting."

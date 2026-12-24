@@ -85,7 +85,7 @@ The full ScamShell gives this evidence to an AI, which reads the message and dec
 
 ## Set it up
 
-This installs the full ScamShell, with the AI, the Telegram bot and the OpenShell sandboxes. One command, about 10 minutes:
+This installs the full ScamShell, with the AI, the Telegram bot and the OpenShell sandboxes. One command, about 10 minutes (a slower computer can take 25):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AlbertY123/scamshell/main/install.sh | bash
